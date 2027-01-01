@@ -2,1081 +2,605 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>CIPHER · Encrypted P2P Channel</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+<meta name="theme-color" content="#005844" />
+<title>Cipher</title>
+<script>
+  // Resolve the theme before first paint. data-theme is always concrete
+  // ("light" or "dark") so the stylesheet needs only one dark block.
+  (() => {
+    const mq = matchMedia('(prefers-color-scheme: dark)');
+    const apply = () => {
+      let pref = 'auto';
+      try { pref = localStorage.getItem('cipher-theme') || 'auto'; } catch {}
+      document.documentElement.dataset.theme =
+        pref === 'auto' ? (mq.matches ? 'dark' : 'light') : pref;
+      document.documentElement.dataset.themePref = pref;
+    };
+    apply();
+    mq.addEventListener?.('change', apply);
+    window.cipherApplyTheme = apply;
+  })();
+</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@300;400;500&family=JetBrains+Mono:wght@300;400;500&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Readex+Pro:wght@300..700&display=swap" rel="stylesheet">
 <style>
   :root {
-    --dp-green:        #008755;
-    --dp-green-dark:   #005844;
-    --dp-green-bright: #26D07C;
-    --bg-0:    #0a0d0c;
-    --bg-1:    #0f1413;
-    --bg-2:    #141a18;
-    --bg-3:    #1a2220;
-    --line:    rgba(255,255,255,0.06);
-    --line-2:  rgba(0,135,85,0.25);
-    --text:    #e8ebea;
-    --text-mid:#9ba3a0;
-    --text-dim:#6b7270;
-    --danger:  #d4674e;
-    --warning: #d4a04e;
-    --success: var(--dp-green-bright);
-    --display:  'Cormorant Garamond', 'Times New Roman', serif;
-    --body:     'Inter', system-ui, -apple-system, sans-serif;
-    --mono:     'JetBrains Mono', 'Courier New', monospace;
+    color-scheme: light;
+    --green: #008755; --green-deep: #005844; --green-bright: #26D07C;
+    --bg: #ffffff; --soft: #f0f5f2; --soft-2: #e3ece7; --line: #dbe5e0;
+    --ink: #0c1f18; --mid: #4a5e55;
+    --accent: #00754a;            /* green that is legible as text */
+    --out: #005844; --in: #edf3f0;
+    --danger: #c0392b; --danger-soft: #fbecea; --warn: #a86400;
+    --shadow: 0 12px 40px rgba(0,40,28,.18);
+    --font: 'Readex Pro', 'Dubai', 'Noto Kufi Arabic', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    --mono: ui-monospace, 'SF Mono', 'Cascadia Mono', 'Roboto Mono', Consolas, monospace;
+    --pad: clamp(16px, 2.4vw, 32px);
   }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body {
-    height: 100%; background: var(--bg-0); color: var(--text);
-    font-family: var(--body); font-size: 14px; line-height: 1.5;
-    overflow: hidden;
-    -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0a1411; --soft: #12201b; --soft-2: #1b2d26; --line: #21352d;
+    --ink: #e9f2ed; --mid: #9cb2a8;
+    --accent: #3ad88c;
+    --out: #00694a; --in: #16261f;
+    --danger: #f0796b; --danger-soft: #351a17; --warn: #e2a84b;
+    --shadow: 0 12px 40px rgba(0,0,0,.55);
   }
-  body::before {
-    content: ''; position: fixed; inset: 0;
-    background:
-      radial-gradient(ellipse 800px 400px at 20% 0%, rgba(0,135,85,0.08), transparent 60%),
-      radial-gradient(ellipse 600px 600px at 100% 100%, rgba(38,208,124,0.04), transparent 60%);
-    pointer-events: none; z-index: 0;
+  * { box-sizing: border-box; margin: 0; padding: 0; min-width: 0; }
+  html, body { height: 100%; }
+  body {
+    background: var(--bg); color: var(--ink); overflow: hidden;
+    font: 400 15px/1.5 var(--font); -webkit-font-smoothing: antialiased;
   }
-  body::after {
-    content: ''; position: fixed; inset: 0;
-    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.018 0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");
-    pointer-events: none; z-index: 0; mix-blend-mode: overlay;
-  }
-  .app { position: relative; z-index: 1; height: 100vh; height: 100dvh; display: grid; grid-template-rows: auto 1fr; }
+  button, input, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  [hidden] { display: none !important; }
+  :focus-visible { outline: 3px solid var(--green-bright); outline-offset: 2px; }
+  svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 
-  /* ─────────── HEADER ─────────── */
-  header {
-    border-bottom: 1px solid var(--line); padding: 18px 28px;
-    display: flex; align-items: center; justify-content: space-between;
-    background: linear-gradient(180deg, rgba(0,135,85,0.04), transparent);
-    gap: 16px; flex-wrap: wrap;
-  }
-  .brand { display: flex; align-items: center; gap: 14px; }
-  .brand-mark {
-    width: 38px; height: 38px; border: 1px solid var(--line-2); border-radius: 50%;
-    display: flex; align-items: center; justify-content: center;
-    background: radial-gradient(circle at 30% 30%, rgba(38,208,124,0.15), transparent 70%);
-  }
-  .brand-mark::before {
-    content: ''; width: 8px; height: 8px; background: var(--dp-green-bright);
-    border-radius: 50%; box-shadow: 0 0 12px var(--dp-green-bright);
-    animation: pulse 2.4s ease-in-out infinite;
-  }
-  @keyframes pulse {
-    0%, 100% { opacity: 0.4; transform: scale(0.85); }
-    50%      { opacity: 1;   transform: scale(1.1); }
-  }
-  .brand-name {
-    font-family: var(--display); font-size: 26px; font-weight: 400;
-    letter-spacing: 0.18em; line-height: 1;
-  }
-  .brand-sub {
-    font-family: var(--mono); font-size: 9px; color: var(--text-dim);
-    letter-spacing: 0.32em; margin-top: 4px; text-transform: uppercase;
-  }
-  .header-right { display: flex; align-items: center; gap: 12px; }
+  /* ── Frame: join screen ("home") and conversation ("room") ── */
+  .app { height: 100vh; height: 100dvh; display: grid; grid-template-rows: minmax(0, 1fr); }
+  body[data-stage="home"] .app { grid-template-columns: minmax(400px, 520px) minmax(0, 1fr); }
+  body[data-stage="room"] .app { grid-template-columns: 330px minmax(0, 1fr); }
+  body[data-stage="home"] .chat, body[data-stage="home"] .room-only { display: none; }
+  body[data-stage="room"] .hero, body[data-stage="room"] .home-only { display: none; }
 
-  /* Peer pill (who you're talking to) */
-  .peer-pill {
-    display: none; align-items: center; gap: 8px;
-    padding: 6px 12px 6px 8px;
-    border: 1px solid var(--line); border-radius: 100px;
-    background: var(--bg-1);
-    font-family: var(--body); font-size: 12px; color: var(--text);
+  .side {
+    overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 22px;
+    padding: max(20px, env(safe-area-inset-top)) var(--pad) max(24px, env(safe-area-inset-bottom));
+    scrollbar-width: thin; scrollbar-color: var(--soft-2) transparent;
   }
-  .peer-pill.connected { display: inline-flex; }
-  .peer-pill .peer-avatar {
-    width: 22px; height: 22px; border-radius: 50%;
-    background: linear-gradient(135deg, var(--dp-green-dark), var(--dp-green-bright));
-    color: white; font-family: var(--display); font-size: 11px; font-weight: 600;
-    display: flex; align-items: center; justify-content: center;
-  }
-  .peer-pill .peer-name { font-weight: 500; }
-  .peer-pill .peer-trust {
-    font-family: var(--mono); font-size: 8px; letter-spacing: 0.15em;
-    color: var(--text-dim); text-transform: uppercase; margin-left: 4px;
-  }
-  .peer-pill.trusted .peer-trust { color: var(--dp-green-bright); }
-  .peer-pill.trusted .peer-trust::before { content: '✓ '; }
-  .status {
-    display: flex; align-items: center; gap: 10px; padding: 8px 16px;
-    border: 1px solid var(--line); border-radius: 100px;
-    font-family: var(--mono); font-size: 11px; letter-spacing: 0.15em;
-    text-transform: uppercase; background: var(--bg-1);
-  }
-  .status-dot {
-    width: 8px; height: 8px; border-radius: 50%; background: var(--text-dim);
-    transition: all 0.3s ease;
-  }
-  .status[data-state="connecting"] .status-dot { background: var(--warning); animation: blink 0.9s infinite; }
-  .status[data-state="connected"]  .status-dot { background: var(--success); box-shadow: 0 0 10px var(--success); }
-  .status[data-state="failed"]     .status-dot { background: var(--danger); }
-  @keyframes blink { 50% { opacity: 0.3; } }
+  body[data-stage="room"] .side { padding-inline: 18px; border-inline-end: 1px solid var(--line); }
+  body[data-stage="home"] .side { padding-inline: clamp(20px, 4vw, 56px); }
+  .side > * { flex: none; }
 
-  /* ─────────── CALL PILL (in header) ─────────── */
-  .call-pill {
-    display: flex; align-items: center; gap: 10px;
-    border: 1px solid var(--line); border-radius: 100px;
-    padding: 4px 6px 4px 14px; background: var(--bg-1);
-    font-family: var(--mono); font-size: 10px; letter-spacing: 0.15em;
-    text-transform: uppercase; color: var(--text-mid);
-  }
-  .call-pill.active { border-color: var(--dp-green); color: var(--dp-green-bright); }
-  .call-pill .lvl {
-    display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; width: 22px;
-  }
-  .call-pill .lvl span {
-    width: 3px; background: var(--text-dim); border-radius: 1px;
-    transition: height 0.08s linear, background 0.2s ease;
-    height: 3px;
-  }
-  .call-pill.active .lvl span { background: var(--dp-green-bright); }
-  .call-btn {
-    border: none; border-radius: 100px; width: 32px; height: 32px;
-    display: flex; align-items: center; justify-content: center;
-    cursor: pointer; transition: all 0.2s ease; color: white;
-    background: var(--dp-green);
-  }
-  .call-btn svg { width: 14px; height: 14px; }
-  .call-btn.start:hover { background: var(--dp-green-dark); }
-  .call-btn.end { background: var(--danger); }
-  .call-btn.end:hover { background: #b8553f; }
-  .call-btn.mute {
-    background: transparent; color: var(--text-mid); border: 1px solid var(--line);
-  }
-  .call-btn.mute:hover { color: var(--text); border-color: var(--text-mid); }
-  .call-btn.mute.muted { background: var(--danger); color: white; border-color: var(--danger); }
-  .call-btn:disabled { opacity: 0.3; cursor: not-allowed; }
+  .top { display: flex; align-items: center; gap: 10px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 19px; letter-spacing: -.01em; margin-inline-end: auto; }
+  .brand svg { width: 30px; height: 30px; }
 
-  /* ─────────── INCOMING CALL BANNER ─────────── */
-  .call-banner {
-    position: fixed; top: 90px; left: 50%; transform: translateX(-50%) translateY(-30px);
-    background: var(--bg-2); border: 1px solid var(--dp-green); border-radius: 8px;
-    padding: 16px 22px; display: none; align-items: center; gap: 16px;
-    z-index: 90; opacity: 0; transition: all 0.3s ease;
-    box-shadow: 0 8px 32px rgba(0,0,0,0.6), 0 0 0 1px rgba(38,208,124,0.15);
-  }
-  .call-banner.show { display: flex; opacity: 1; transform: translateX(-50%) translateY(0); }
-  .call-banner .icon {
-    width: 36px; height: 36px; border-radius: 50%; background: var(--dp-green);
-    display: flex; align-items: center; justify-content: center; color: white;
-    animation: ring 1s ease-in-out infinite;
-  }
-  @keyframes ring {
-    0%, 100% { transform: rotate(0); }
-    20%, 60% { transform: rotate(-12deg); }
-    40%, 80% { transform: rotate(12deg); }
-  }
-  .call-banner .text {
-    font-family: var(--mono); font-size: 11px; letter-spacing: 0.15em;
-    text-transform: uppercase; color: var(--text);
-  }
-  .call-banner .text small { color: var(--text-mid); font-size: 9px; display: block; margin-top: 2px; }
-
-  /* ─────────── MEMBER BAR (shows who's in the room) ─────────── */
-  .member-bar {
-    display: none; flex-wrap: nowrap; gap: 8px;
-    padding: 10px 16px; border-bottom: 1px solid var(--line);
-    background: var(--bg-1); overflow-x: auto; white-space: nowrap;
-  }
-  .member-bar.show { display: flex; }
-  .member-bar::-webkit-scrollbar { height: 4px; }
-  .member-bar::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 2px; }
-  .member-chip {
-    display: inline-flex; align-items: center; gap: 6px;
-    padding: 4px 10px 4px 4px; border: 1px solid var(--line);
-    border-radius: 999px; font-family: var(--mono); font-size: 11px;
-    color: var(--text-mid); white-space: nowrap; flex-shrink: 0;
-  }
-  .member-chip.online { color: var(--text); border-color: var(--line-2); }
-  .member-chip.in-call {
-    border-color: var(--dp-green-bright);
-    background: rgba(38,208,124,0.08);
-    color: var(--text);
-  }
-  .member-chip.self { background: rgba(38,208,124,0.04); }
-  .member-chip .avatar {
-    width: 20px; height: 20px; border-radius: 50%; background: var(--dp-green-dark);
-    display: inline-flex; align-items: center; justify-content: center;
-    font-size: 9px; font-weight: 600; color: white;
-  }
-  .member-chip.in-call .avatar { background: var(--dp-green-bright); }
-  .member-chip .mic-icon {
-    width: 11px; height: 11px; color: var(--dp-green-bright);
-    margin-left: 2px;
-  }
-  .member-chip.muted .mic-icon { color: var(--text-dim); opacity: 0.5; }
-
-  /* ─────────── MAIN LAYOUT ─────────── */
-  main {
-    display: grid; grid-template-columns: 380px 1fr;
-    height: 100%; overflow: hidden;
-  }
-
-  /* ─────────── HANDSHAKE PANEL ─────────── */
-  .handshake {
-    border-right: 1px solid var(--line); background: var(--bg-1);
-    overflow-y: auto; padding: 28px 24px;
-  }
-  .handshake::-webkit-scrollbar { width: 6px; }
-  .handshake::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 4px; }
-  .panel-title {
-    font-family: var(--display); font-size: 22px; font-weight: 400;
-    margin-bottom: 6px; letter-spacing: 0.04em;
-  }
-  .panel-subtitle { font-size: 12px; color: var(--text-mid); line-height: 1.6; margin-bottom: 24px; }
-
-  .role-toggle {
-    display: grid; grid-template-columns: 1fr 1fr; gap: 0;
-    border: 1px solid var(--line); border-radius: 4px;
-    overflow: hidden; margin-bottom: 24px;
-  }
-  .role-toggle button {
-    background: transparent; border: none; color: var(--text-mid);
-    padding: 12px; font-family: var(--mono); font-size: 10px;
-    letter-spacing: 0.2em; text-transform: uppercase; cursor: pointer;
-    transition: all 0.2s ease; border-right: 1px solid var(--line);
-  }
-  .role-toggle button:last-child { border-right: none; }
-  .role-toggle button.active { background: var(--dp-green); color: white; }
-  .role-toggle button:not(.active):hover { background: var(--bg-2); color: var(--text); }
-
-  /* mic permission card at top */
-  .mic-card {
-    background: var(--bg-2); border: 1px solid var(--line);
-    border-left: 3px solid var(--dp-green); border-radius: 4px;
-    padding: 12px 14px; margin-bottom: 22px;
-    display: flex; align-items: center; gap: 12px;
-  }
-  .mic-card svg { width: 20px; height: 20px; color: var(--dp-green-bright); flex-shrink: 0; }
-  .mic-card .mic-text { flex: 1; }
-  .mic-card .mic-title {
-    font-family: var(--mono); font-size: 10px; letter-spacing: 0.2em;
-    text-transform: uppercase; color: var(--text);
-  }
-  .mic-card .mic-sub { font-size: 11px; color: var(--text-mid); margin-top: 4px; line-height: 1.5; }
-  .mic-card.granted { border-left-color: var(--dp-green-bright); }
-  .mic-card.granted svg { color: var(--dp-green-bright); }
-  .mic-card.denied { border-left-color: var(--danger); }
-  .mic-card.denied svg { color: var(--danger); }
-
-  /* Room passcode card */
-  .room-panel {
-    background: var(--bg-2); border: 1px solid var(--line);
-    border-left: 3px solid var(--dp-green-bright); border-radius: 4px;
-    padding: 14px 16px; margin-bottom: 18px;
-  }
-  .room-panel .room-title {
-    font-family: var(--mono); font-size: 10px; letter-spacing: 0.2em;
-    text-transform: uppercase; color: var(--text); margin-bottom: 4px;
-  }
-  .room-panel .room-sub {
-    font-size: 11px; color: var(--text-mid); line-height: 1.5;
-    margin-bottom: 10px;
-  }
-  .room-panel input.code {
-    width: 100%; box-sizing: border-box;
-    background: var(--bg-1); border: 1px solid var(--line);
-    color: var(--text); font-family: var(--mono); font-size: 12px;
-    padding: 9px 11px; border-radius: 3px; outline: none;
-    letter-spacing: 0.05em;
-  }
-  .room-panel input.code:focus { border-color: var(--dp-green-bright); }
-  .room-panel .room-status {
-    font-family: var(--mono); font-size: 9px; letter-spacing: 0.15em;
-    text-transform: uppercase; color: var(--text-mid);
-    min-height: 12px; margin-top: 8px;
-  }
-  .room-panel .room-status.active { color: var(--dp-green-bright); }
-  .room-panel .room-status.error { color: var(--danger); }
-
-  /* Manual handshake is the advanced path — keep it available but out of
-     the way so it stops competing with the passcode flow. */
-  .manual-handshake { margin-top: 4px; }
-  .manual-handshake > summary {
-    cursor: pointer; list-style: none;
-    font-family: var(--mono); font-size: 10px; letter-spacing: 0.18em;
-    text-transform: uppercase; color: var(--text-dim);
-    padding: 10px 0; user-select: none;
-  }
-  .manual-handshake > summary::-webkit-details-marker { display: none; }
-  .manual-handshake > summary::before { content: '▸ '; }
-  .manual-handshake[open] > summary::before { content: '▾ '; }
-  .manual-handshake > summary:hover { color: var(--dp-green-bright); }
-
-  /* Recent peers card — quick reconnect */
-  .recent-peers {
-    background: linear-gradient(135deg, rgba(0,135,85,0.12), rgba(38,208,124,0.04));
-    border: 1px solid var(--line-2); border-radius: 6px;
-    padding: 14px; margin-bottom: 16px;
-    display: none;
-  }
-  .recent-peers.show { display: block; }
-  .recent-peers-title {
-    font-family: var(--mono); font-size: 10px; letter-spacing: 0.2em;
-    text-transform: uppercase; color: var(--dp-green-bright);
-    margin-bottom: 10px;
-  }
-  .recent-peer-row {
-    display: flex; align-items: center; gap: 10px;
-    padding: 8px 10px; background: var(--bg-1);
-    border: 1px solid var(--line); border-radius: 4px;
-    cursor: pointer; transition: all 0.15s ease;
-    margin-bottom: 6px;
-  }
-  .recent-peer-row:last-child { margin-bottom: 0; }
-  .recent-peer-row:hover {
-    border-color: var(--dp-green); background: var(--bg-2);
-    transform: translateX(2px);
-  }
-  .recent-peer-avatar {
-    width: 28px; height: 28px; border-radius: 50%;
-    background: linear-gradient(135deg, var(--dp-green-dark), var(--dp-green-bright));
-    color: white; font-family: var(--display); font-size: 13px; font-weight: 600;
-    display: flex; align-items: center; justify-content: center; flex-shrink: 0;
-  }
-  .recent-peer-info { flex: 1; min-width: 0; }
-  .recent-peer-name {
-    font-size: 13px; color: var(--text); font-weight: 500;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .recent-peer-meta {
-    font-family: var(--mono); font-size: 9px; color: var(--text-dim);
-    letter-spacing: 0.1em; margin-top: 2px;
-  }
-  .recent-peer-action {
-    font-family: var(--mono); font-size: 9px; letter-spacing: 0.15em;
-    color: var(--dp-green-bright); text-transform: uppercase;
-    flex-shrink: 0;
-  }
-
-  /* Paste-clipboard banner */
-  .clipboard-banner {
-    background: var(--bg-2); border: 1px solid var(--dp-green);
-    border-radius: 4px; padding: 10px 14px; margin-bottom: 16px;
-    display: none; align-items: center; gap: 10px;
-    animation: slideDown 0.3s ease;
-  }
-  .clipboard-banner.show { display: flex; }
-  @keyframes slideDown {
-    from { opacity: 0; transform: translateY(-8px); }
-    to   { opacity: 1; transform: translateY(0); }
-  }
-  .clipboard-banner svg { width: 16px; height: 16px; color: var(--dp-green-bright); flex-shrink: 0; }
-  .clipboard-banner .cb-text {
-    flex: 1; font-size: 11px; color: var(--text);
-  }
-  .clipboard-banner .cb-text strong { color: var(--dp-green-bright); }
-
-  /* Identity card */
-  .identity-card {
-    background: var(--bg-2); border: 1px solid var(--line);
-    border-left: 3px solid var(--dp-green); border-radius: 4px;
-    padding: 12px 14px; margin-bottom: 16px;
-  }
-  .identity-card .id-row {
-    display: flex; align-items: center; gap: 10px;
-  }
-  .identity-card svg { width: 18px; height: 18px; color: var(--dp-green-bright); flex-shrink: 0; }
-  .identity-card .id-text { flex: 1; min-width: 0; }
-  .identity-card .id-title {
-    font-family: var(--mono); font-size: 10px; letter-spacing: 0.2em;
-    text-transform: uppercase; color: var(--text); display: flex;
-    align-items: center; gap: 6px;
-  }
-  .identity-card .id-nickname {
-    font-family: var(--display); font-size: 18px; color: var(--text);
-    margin-top: 2px; font-weight: 500;
-    display: flex; align-items: center; gap: 6px;
-  }
-  .identity-card .id-nickname.empty { color: var(--text-dim); font-style: italic; font-size: 14px; }
-  .identity-card .id-nickname-edit {
-    background: transparent; border: none; color: var(--text-dim);
-    cursor: pointer; padding: 2px; display: inline-flex; align-items: center;
-    transition: color 0.2s ease;
-  }
-  .identity-card .id-nickname-edit:hover { color: var(--dp-green-bright); }
-  .identity-card .id-nickname-edit svg { width: 12px; height: 12px; color: inherit; }
-  .identity-card .id-nickname-edit:disabled {
-    opacity: 0.35; cursor: not-allowed;
-  }
-  .identity-card .id-nickname-edit:disabled:hover { color: var(--text-dim); }
-  .identity-card .id-nickname.locked { opacity: 0.75; }
-  .identity-card .id-fingerprint {
-    font-family: var(--mono); font-size: 11px; color: var(--dp-green-bright);
-    margin-top: 4px; word-break: break-all; line-height: 1.4;
-  }
-  .identity-card .id-actions {
-    display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap;
-  }
-  .identity-card .id-mini-btn {
-    background: transparent; border: 1px solid var(--line);
-    color: var(--text-mid); font-family: var(--mono); font-size: 9px;
-    letter-spacing: 0.15em; text-transform: uppercase;
-    padding: 5px 9px; border-radius: 3px; cursor: pointer;
-    transition: all 0.2s ease;
-  }
-  .identity-card .id-mini-btn:hover {
-    color: var(--text); border-color: var(--text-mid);
-  }
-  .identity-card .id-mini-btn.danger:hover {
-    color: var(--danger); border-color: var(--danger);
-  }
-
-  /* Connection-quality bar */
-  .quality-bar {
-    display: inline-flex; align-items: flex-end; gap: 2px;
-    height: 12px; margin-left: 6px;
-  }
-  .quality-bar span {
-    width: 3px; background: var(--text-dim); border-radius: 1px;
-  }
-  .quality-bar span:nth-child(1) { height: 4px; }
-  .quality-bar span:nth-child(2) { height: 7px; }
-  .quality-bar span:nth-child(3) { height: 10px; }
-  .quality-bar.good span { background: var(--dp-green-bright); }
-  .quality-bar.warn span:nth-child(1),
-  .quality-bar.warn span:nth-child(2) { background: var(--warning); }
-  .quality-bar.poor span:nth-child(1) { background: var(--danger); }
-
-  /* Verification modal */
-  .verify-overlay {
-    position: fixed; inset: 0; background: rgba(0,0,0,0.85);
-    display: none; align-items: center; justify-content: center;
-    z-index: 200; opacity: 0; transition: opacity 0.2s ease;
-    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
-  }
-  .verify-overlay.show { display: flex; opacity: 1; }
-  .verify-modal {
-    background: var(--bg-1); border: 1px solid var(--line-2);
-    border-radius: 8px; padding: 32px; max-width: 480px; width: 90%;
-    text-align: center;
-  }
-  .verify-modal h3 {
-    font-family: var(--display); font-size: 24px; font-weight: 400;
-    margin-bottom: 8px; letter-spacing: 0.04em;
-  }
-  .verify-modal p {
-    font-size: 12px; color: var(--text-mid); line-height: 1.7;
-    margin-bottom: 24px;
-  }
-  .verify-modal .fingerprint-display {
-    background: var(--bg-0); border: 1px solid var(--line);
-    padding: 18px; border-radius: 4px; margin-bottom: 24px;
-    font-family: var(--mono); font-size: 16px; color: var(--dp-green-bright);
-    letter-spacing: 0.18em; word-break: break-all; line-height: 1.6;
-  }
-  .verify-modal .fp-label {
-    font-family: var(--mono); font-size: 9px; letter-spacing: 0.2em;
-    text-transform: uppercase; color: var(--text-dim); margin-bottom: 8px;
-  }
-  .verify-modal .verify-actions {
-    display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;
-  }
-
-  .step { margin-bottom: 22px; opacity: 0.4; transition: opacity 0.4s ease; }
-  .step.active, .step.done { opacity: 1; }
-  .step-header { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
-  .step-num {
-    width: 22px; height: 22px; border: 1px solid var(--line-2); border-radius: 50%;
-    display: flex; align-items: center; justify-content: center;
-    font-family: var(--mono); font-size: 10px; color: var(--text-mid); flex-shrink: 0;
-  }
-  .step.done .step-num { background: var(--dp-green); border-color: var(--dp-green); color: white; }
-  .step.active .step-num { border-color: var(--dp-green-bright); color: var(--dp-green-bright); }
-  .step-label {
-    font-family: var(--mono); font-size: 10px; letter-spacing: 0.2em;
-    color: var(--text-mid); text-transform: uppercase;
-  }
-
-  textarea.code {
-    width: 100%; min-height: 110px; background: var(--bg-0);
-    border: 1px solid var(--line); border-radius: 4px;
-    color: var(--dp-green-bright); font-family: var(--mono);
-    font-size: 10px; line-height: 1.5; padding: 12px;
-    resize: vertical; word-break: break-all; transition: border-color 0.2s ease;
-  }
-  textarea.code:focus { outline: none; border-color: var(--line-2); }
-  textarea.code::placeholder { color: var(--text-dim); font-style: italic; }
-
+  /* ── Buttons and fields ── */
   .btn {
-    background: transparent; color: var(--text);
-    border: 1px solid var(--line-2); padding: 10px 18px;
-    font-family: var(--mono); font-size: 10px; letter-spacing: 0.2em;
-    text-transform: uppercase; cursor: pointer; transition: all 0.2s ease;
-    border-radius: 3px; display: inline-flex; align-items: center; gap: 8px;
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    min-height: 44px; padding: 8px 16px; border-radius: 10px; border: 0;
+    background: var(--soft); color: var(--ink); font-weight: 500; text-align: center; text-decoration: none;
+    transition: background-color .15s;
   }
-  .btn:hover:not(:disabled) { background: var(--dp-green); border-color: var(--dp-green); color: white; }
-  .btn:disabled { opacity: 0.3; cursor: not-allowed; }
-  .btn-primary { background: var(--dp-green); border-color: var(--dp-green); color: white; }
-  .btn-primary:hover:not(:disabled) { background: var(--dp-green-dark); border-color: var(--dp-green-dark); }
-  .btn-row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
-  .hint { font-size: 11px; color: var(--text-dim); margin-top: 8px; line-height: 1.5; font-style: italic; }
-
-  /* ─────────── CHAT PANEL ─────────── */
-  .chat {
-    display: grid; grid-template-rows: auto 1fr auto;
-    height: 100%; overflow: hidden; background: var(--bg-0);
-  }
-  .messages {
-    overflow-y: auto; overflow-x: hidden; padding: 28px 36px;
-    display: flex; flex-direction: column; gap: 14px;
-    min-width: 0;
-  }
-  .messages::-webkit-scrollbar { width: 6px; }
-  .messages::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 4px; }
-
-  .empty-state {
-    flex: 1; display: flex; flex-direction: column;
-    align-items: center; justify-content: center;
-    text-align: center; color: var(--text-dim);
-  }
-  .empty-state .glyph {
-    font-family: var(--display); font-size: 80px; color: var(--dp-green-dark);
-    line-height: 1; margin-bottom: 18px; opacity: 0.5;
-  }
-  .empty-state h2 {
-    font-family: var(--display); font-weight: 400; font-size: 24px;
-    color: var(--text-mid); letter-spacing: 0.05em; margin-bottom: 8px;
-  }
-  .empty-state p { font-size: 12px; max-width: 340px; line-height: 1.7; }
-  .empty-state .security-note {
-    margin-top: 32px; padding: 14px 20px; border: 1px solid var(--line);
-    border-radius: 4px; font-family: var(--mono); font-size: 10px;
-    letter-spacing: 0.1em; color: var(--text-mid);
-    background: var(--bg-1); max-width: 420px;
-  }
-  .empty-state .security-note strong { color: var(--dp-green-bright); font-weight: 500; }
-
-  .msg {
-    max-width: 70%; padding: 10px 14px; border-radius: 4px;
-    font-size: 14px; line-height: 1.5;
-    /* .messages is a scrolling flex column, where items default to
-       flex-shrink: 1. Once the chat is long enough to overflow, bubbles
-       were compressed below their content height and the content painted
-       on top of the messages underneath. Items in a scrolling column must
-       keep their natural height and let the container scroll. */
-    flex-shrink: 0;
-    /* `overflow-wrap: anywhere` makes long unbreakable strings
-       (URLs, room ids, fingerprints) wrap mid-token instead of
-       blowing the bubble past the container's right edge. The
-       legacy `word-wrap: break-word` only breaks at spaces. */
-    overflow-wrap: anywhere; word-break: break-word; min-width: 0;
-    animation: msgIn 0.25s ease-out; position: relative;
-  }
-  @keyframes msgIn {
-    from { opacity: 0; transform: translateY(6px); }
-    to   { opacity: 1; transform: translateY(0); }
-  }
-  .msg.outgoing {
-    align-self: flex-end; background: var(--dp-green-dark); color: white;
-    border-right: 2px solid var(--dp-green-bright);
-  }
-  .msg.incoming {
-    align-self: flex-start; background: var(--bg-2); color: var(--text);
-    border-left: 2px solid var(--dp-green);
-  }
-  .msg.system {
-    align-self: center; background: transparent; color: var(--text-dim);
-    font-family: var(--mono); font-size: 10px; letter-spacing: 0.15em;
-    text-transform: uppercase; padding: 4px 10px;
-    border-left: none; border-right: none;
-  }
-  .msg-meta {
-    font-family: var(--mono); font-size: 9px; letter-spacing: 0.1em;
-    opacity: 0.55; margin-top: 4px; text-transform: uppercase;
-  }
-  .msg-sender {
-    font-family: var(--mono); font-size: 9px; letter-spacing: 0.15em;
-    text-transform: uppercase; opacity: 0.75; margin-bottom: 4px;
-    display: block;
-  }
-  .msg.outgoing .msg-sender { color: var(--dp-green-bright); text-align: right; }
-  .msg.incoming .msg-sender { color: var(--dp-green-bright); }
-  .msg.file {
-    /* Cap file bubbles narrower than text bubbles — they should look
-       like compact cards, not stretched panels across most of the
-       chat. min-height + display:block keep the bubble visible even
-       if children's flex layout was computed while .messages was
-       display:none (mobile setup-drawer initial render). */
-    padding: 0;
-    display: block;
-    /* Safety net for the case where this bubble is first laid out while
-       .messages is display:none (mobile setup drawer), which used to
-       leave it measured at 0px. Paired with flex-shrink:0 on .msg so it
-       can never become a squash target. */
-    min-height: 64px;
-    width: fit-content;
-    max-width: min(70%, 380px);
-  }
-  .msg.file .file-card {
-    padding: 10px 12px; display: flex; align-items: center; gap: 10px;
-  }
-  .msg.file .file-icon {
-    width: 36px; height: 36px; border: 1px solid currentColor; border-radius: 4px;
-    display: flex; align-items: center; justify-content: center;
-    font-family: var(--mono); font-size: 10px; font-weight: 600; letter-spacing: 0.05em;
-    opacity: 0.75; flex-shrink: 0;
-    white-space: nowrap; overflow: hidden;
-  }
-  .msg.file .file-info { flex: 1; min-width: 0; }
-  .msg.file .file-name {
-    font-size: 13px; font-weight: 500;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-  }
-  .msg.file .file-size { font-family: var(--mono); font-size: 10px; opacity: 0.6; margin-top: 2px; }
-  .msg.file .file-progress {
-    height: 2px; background: rgba(255,255,255,0.15); margin-top: 6px;
-    border-radius: 2px; overflow: hidden;
-  }
-  .msg.file .file-progress-bar {
-    height: 100%; background: var(--dp-green-bright); width: 0%;
-    transition: width 0.15s linear;
-  }
-  .msg.file .file-download {
-    color: inherit; text-decoration: none; font-family: var(--mono);
-    font-size: 9px; letter-spacing: 0.12em; text-transform: uppercase;
-    border: 1px solid currentColor; padding: 4px 8px; border-radius: 3px;
-    transition: all 0.2s ease; flex-shrink: 0;
-  }
-  .msg.file .file-download:hover {
-    background: var(--dp-green-bright); color: var(--bg-0); border-color: var(--dp-green-bright);
-  }
-
-  /* call event in chat stream */
-  .msg.call {
-    align-self: center; background: var(--bg-2); border: 1px solid var(--line-2);
-    color: var(--text-mid); padding: 8px 14px; display: inline-flex;
-    align-items: center; gap: 10px; font-family: var(--mono);
-    font-size: 10px; letter-spacing: 0.15em; text-transform: uppercase;
-    max-width: 90%; overflow-wrap: anywhere;
-  }
-  .msg.call svg { width: 12px; height: 12px; color: var(--dp-green-bright); }
-  .msg.call.ended svg { color: var(--text-dim); }
-
-  /* ─────────── COMPOSER ─────────── */
-  .composer {
-    border-top: 1px solid var(--line); padding: 18px 24px;
-    display: flex; align-items: center; gap: 12px; background: var(--bg-1);
-  }
-  .composer input[type="text"] {
-    flex: 1; background: var(--bg-0); border: 1px solid var(--line);
-    color: var(--text); padding: 12px 16px; border-radius: 4px;
-    font-family: var(--body); font-size: 14px; transition: border-color 0.2s ease;
-  }
-  .composer input[type="text"]:focus { outline: none; border-color: var(--line-2); }
-  .composer input[type="text"]:disabled { opacity: 0.4; }
+  .btn:hover:not(:disabled) { background: var(--soft-2); }
+  .btn-primary { background: var(--green); color: #fff; }
+  .btn-primary:hover:not(:disabled) { background: var(--green-deep); }
+  :root[data-theme="dark"] .btn-primary:hover:not(:disabled) { background: #009c63; }
+  .btn-danger { background: var(--danger-soft); color: var(--danger); }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+  .btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
   .icon-btn {
-    background: transparent; border: 1px solid var(--line); color: var(--text-mid);
-    width: 42px; height: 42px; border-radius: 4px;
-    display: flex; align-items: center; justify-content: center;
-    cursor: pointer; transition: all 0.2s ease; flex-shrink: 0;
-    position: relative; overflow: hidden;
+    width: 44px; height: 44px; flex: none; border: 0; border-radius: 10px; background: transparent; color: var(--mid);
+    display: inline-flex; align-items: center; justify-content: center; position: relative; overflow: hidden;
+    transition: background-color .15s, color .15s;
   }
-  .icon-btn:hover:not(:disabled) {
-    border-color: var(--dp-green); color: var(--dp-green-bright);
-    background: rgba(0,135,85,0.06);
-  }
-  .icon-btn:disabled,
-  .icon-btn.is-disabled { opacity: 0.3; cursor: not-allowed; pointer-events: none; }
-  .icon-btn svg { width: 18px; height: 18px; }
-  /* Nested file input fills the label and is invisible — the user is
-     actually tapping the input itself, which is the most reliable
-     way to open the file picker on iOS Safari (label "for" forwarding
-     can fail in some standalone / PWA modes). */
-  .icon-btn input[type="file"] {
-    position: absolute; inset: 0; width: 100%; height: 100%;
-    opacity: 0; cursor: inherit; font-size: 0;
-  }
+  .icon-btn:hover:not(:disabled) { background: var(--soft); color: var(--ink); }
+  .icon-btn:disabled, .icon-btn.is-disabled { opacity: .38; cursor: not-allowed; }
+  .icon-btn.is-disabled { pointer-events: none; }
+  /* The file input fills its label: the person taps the input itself, the
+     most reliable way to open the picker on iOS Safari. */
+  .icon-btn input[type="file"] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 0; cursor: inherit; }
 
-  /* ─────────── TOAST ─────────── */
+  label.f { display: block; font-weight: 500; font-size: 14px; margin-bottom: 6px; }
+  .field {
+    width: 100%; min-height: 50px; padding: 10px 14px; font-size: 16px;
+    background: var(--bg); border: 1.5px solid var(--line); border-radius: 12px; outline: 0;
+  }
+  .field::placeholder, textarea::placeholder { color: var(--mid); opacity: .85; }
+  .field:focus { border-color: var(--green); box-shadow: 0 0 0 3px rgba(38,208,124,.25); }
+  .field:disabled { opacity: .6; }
+  textarea.code { min-height: 92px; margin: 10px 0; font: 13px/1.45 var(--mono); resize: vertical; word-break: break-all; display: block; }
+
+  /* ── Join form ── */
+  .join { margin-block: auto 0; padding-top: 12px; }
+  .join h1 { font-size: clamp(32px, 3.5vw, 46px); line-height: 1.08; font-weight: 600; letter-spacing: -.03em; text-wrap: balance; }
+  .join > p { color: var(--mid); margin: 14px 0 26px; font-size: 16px; max-width: 42ch; text-wrap: pretty; }
+  .join form { display: grid; gap: 16px; }
+  .pass { position: relative; }
+  .pass .field { padding-inline-end: 112px; }
+  .pass button { position: absolute; inset-inline-end: 5px; top: 5px; min-height: 40px; padding: 4px 12px; color: var(--accent); font-size: 14px; }
+  .join .go { min-height: 52px; font-size: 16px; }
+  .room-status { font-size: 14px; color: var(--mid); min-height: 21px; }
+  .room-status.active { color: var(--accent); }
+  .room-status.error { color: var(--danger); }
+  .more { margin-bottom: auto; border-top: 1px solid var(--line); }
+  details > summary {
+    list-style: none; cursor: pointer; display: flex; align-items: center; gap: 10px; min-height: 48px; font-weight: 500; color: var(--mid);
+  }
+  details > summary::-webkit-details-marker { display: none; }
+  details > summary::after {
+    content: ''; margin-inline-start: auto; width: 8px; height: 8px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform .2s;
+  }
+  details[open] > summary { color: var(--ink); }
+  details[open] > summary::after { transform: rotate(225deg); }
+  details .in { padding: 4px 0 18px; }
+  .note { font-size: 14px; color: var(--mid); }
+  h2.sec { font-size: 14px; font-weight: 600; margin-bottom: 8px; }
+
+  .seg { display: grid; grid-template-columns: 1fr 1fr; padding: 4px; background: var(--soft); border-radius: 12px; margin: 14px 0; }
+  .seg button { border: 0; background: none; min-height: 40px; border-radius: 9px; color: var(--mid); font-weight: 500; }
+  .seg button.active { background: var(--bg); color: var(--ink); box-shadow: 0 1px 3px rgba(0,40,28,.16); }
+  .step { margin-bottom: 20px; opacity: .55; }
+  .step.active, .step.done { opacity: 1; }
+  .step-label { font-weight: 500; }
+  .step .note { margin-top: 8px; }
+
+  /* ── People ── */
+  .ava {
+    width: 36px; height: 36px; border-radius: 50%; flex: none; display: inline-flex; align-items: center; justify-content: center;
+    background: var(--green); color: #fff; font-weight: 600; font-size: 15px; line-height: 1; text-transform: uppercase;
+  }
+  .person { display: flex; align-items: center; gap: 12px; min-height: 52px; width: 100%; text-align: start; border: 0; background: none; padding: 6px 0; }
+  .person .n { flex: 1; }
+  .person b, .person small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .person b { font-weight: 500; text-align: left; }
+  .person small { color: var(--mid); font-size: 13px; }
+  .person .btn { min-height: 36px; padding: 4px 12px; font-size: 14px; }
+  .person .ok { color: var(--accent); }
+  .person.in-call .ava { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--green-bright); }
+  .recent-peers { display: none; }
+  .recent-peers.show { display: block; }
+
+  .mic-card { display: flex; align-items: center; gap: 12px; }
+  .mic-card .t { flex: 1; }
+  .mic-title { font-weight: 500; }
+  .mic-card > svg { color: var(--mid); }
+  .mic-card.granted > svg { color: var(--accent); }
+  .mic-card.denied > svg { color: var(--danger); }
+  .fp { font: 13px/1.7 var(--mono); word-spacing: .2em; word-break: break-word; margin: 6px 0 12px; }
+  .clipboard-banner { display: none; align-items: center; gap: 12px; background: var(--soft); border-radius: 12px; padding: 12px 14px; }
+  .clipboard-banner.show { display: flex; }
+
+  /* ── The dial: one passcode always lands on the same mark ── */
+  .hero { order: 2; }
+  .hero, .mark { background: var(--green-deep); position: relative; overflow: hidden; color: #fff; }
+  .dial { position: absolute; display: block; overflow: visible; }
+  .dial .ring { transition: transform 1s cubic-bezier(.2, .9, .25, 1); }
+  .dial text { font-family: var(--font); fill: #fff; text-anchor: middle; dominant-baseline: central; }
+  .hero .dial { height: min(128vh, 92vw); aspect-ratio: 1; top: 50%; left: clamp(24px, 6vw, 110px); transform: translateY(-50%); }
+  .hero p { position: absolute; inset-inline-start: clamp(24px, 3vw, 44px); bottom: clamp(20px, 3vw, 36px); max-width: 19ch; font-size: 15px; padding: 10px 14px; background: var(--green-deep); border-radius: 12px; }
+  .hero p b { font-weight: 600; }
+  .mark { border-radius: 16px; height: 150px; }
+  .mark .dial { height: 330px; width: 330px; top: 50%; left: 34%; transform: translateY(-50%); }
+  .mark .cap { position: absolute; left: 16px; top: 14px; bottom: 14px; width: 32%; display: flex; flex-direction: column; justify-content: space-between; font-size: 13px; line-height: 1.4; }
+  .mark .code { font-size: 21px; font-weight: 600; white-space: nowrap; direction: ltr; unicode-bidi: isolate-override; }
+
+  /* ── Conversation ── */
+  .chat { display: flex; flex-direction: column; min-height: 0; position: relative; background: var(--bg); }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: max(10px, env(safe-area-inset-top)) var(--pad) 10px; border-bottom: 1px solid var(--line); }
+  .who { flex: 1; display: flex; align-items: center; gap: 12px; }
+  .who .t { flex: 1; }
+  .peer-line { display: flex; align-items: center; gap: 8px; line-height: 1.3; }
+  #peerName, .who .solo { font-weight: 600; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .who:not(.connected) :is(#peerName, #peerTrust, #peerAvatar), .who.connected .solo { display: none; }
+  #peerTrust { border: 0; border-radius: 7px; background: var(--soft); color: var(--mid); font-size: 13px; padding: 2px 8px; flex: none; white-space: nowrap; }
+  #peerTrust:empty { display: none; }
+  .who.trusted #peerTrust { color: var(--accent); }
+  .status { display: flex; align-items: center; gap: 7px; font-size: 14px; color: var(--mid); line-height: 1.4; }
+  #statusText { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--mid); flex: none; }
+  .status[data-state="connecting"] .status-dot { background: var(--warn); animation: blink 1.2s infinite; }
+  .status[data-state="connected"] .status-dot { background: var(--green-bright); }
+  .status[data-state="failed"] .status-dot { background: var(--danger); }
+  @keyframes blink { 50% { opacity: .25; } }
+  .quality-bar { display: inline-flex; align-items: flex-end; gap: 2px; height: 11px; }
+  .quality-bar span { width: 3px; height: 4px; background: var(--line); border-radius: 1px; }
+  .quality-bar span:nth-child(2) { height: 7px; } .quality-bar span:nth-child(3) { height: 10px; }
+  .quality-bar.good span { background: var(--accent); }
+  .quality-bar.warn span:nth-child(-n+2) { background: var(--warn); }
+  .quality-bar.poor span:first-child { background: var(--danger); }
+
+  /* Call controls: one button while idle, a full-width strip during a call */
+  .call-pill { display: flex; align-items: center; gap: 8px; }
+  .call-pill:not(.active) :is(.lvl, #callLabel, #callTime, #callPeople, #btnMute, #btnSpeaker) { display: none !important; }
+  .call-pill.active {
+    order: 9; flex: 0 0 calc(100% + 2 * var(--pad)); margin: 10px calc(-1 * var(--pad)) -10px; padding: 10px var(--pad);
+    background: var(--green-deep); color: #fff; animation: drop .25s ease-out;
+  }
+  @keyframes drop { from { opacity: 0; transform: translateY(-8px); } }
+  #callLabel { font-weight: 600; }
+  #callTime { font-variant-numeric: tabular-nums; opacity: .85; }
+  #callPeople { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .85; font-size: 14px; }
+  .lvl { display: inline-flex; align-items: center; gap: 2px; width: 24px; height: 16px; flex: none; }
+  .lvl span { width: 3px; height: 3px; border-radius: 2px; background: var(--green-bright); }
+  .call-btn { width: 44px; height: 44px; flex: none; border: 0; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; background: var(--green); color: #fff; }
+  .call-btn:hover { background: var(--green-deep); }
+  .call-pill.active .call-btn { background: rgba(255,255,255,.16); }
+  .call-pill.active .call-btn.on { background: #fff; color: var(--green-deep); }
+  .call-pill.active .call-btn.end { background: #d64533; }
+  .call-btn:disabled { opacity: .45; }
+
+  .stream { flex: 1; position: relative; min-height: 0; display: flex; flex-direction: column; }
+  .messages {
+    flex: 1; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 20px var(--pad) 14px;
+    display: flex; flex-direction: column; scrollbar-width: thin; scrollbar-color: var(--soft-2) transparent;
+  }
+  .messages::before { content: ''; margin-top: auto; }   /* short chats sit by the composer */
+  /* Rows must keep their natural height in this scrolling column: shrinking
+     them paints bubbles over each other. */
+  .msg { flex-shrink: 0; display: grid; grid-template-columns: 36px minmax(0, 1fr); column-gap: 10px; margin-top: 16px; }
+  .msg.cont { margin-top: 3px; }
+  .msg.cont :is(.ava, .msg-sender) { display: none; }
+  .msg[data-day]::before { content: attr(data-day); grid-column: 1 / -1; justify-self: center; color: var(--mid); font-size: 13px; font-weight: 500; margin: 10px 0 14px; }
+  .msg .ava { align-self: end; grid-column: 1; }
+  .msg .body { grid-column: 2; display: flex; flex-direction: column; align-items: flex-start; }
+  .msg.new { animation: rise .22s ease-out; }
+  @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+  .msg-sender { font-size: 13px; font-weight: 500; color: var(--mid); margin: 0 4px 4px; }
+  .bubble {
+    max-width: min(88%, 620px); padding: 9px 14px; border-radius: 18px; background: var(--in);
+    overflow-wrap: anywhere; line-height: 1.5;
+  }
+  .text { white-space: pre-wrap; }
+  .bubble a { color: inherit; text-underline-offset: 3px; }
+  .msg-meta { font-size: 12px; opacity: .75; margin-top: 2px; display: block; }
+  .msg.incoming .bubble { border-end-start-radius: 5px; }
+  .msg.outgoing { grid-template-columns: minmax(0, 1fr); }
+  .msg.outgoing .body { grid-column: 1; align-items: flex-end; }
+  .msg.outgoing :is(.ava, .msg-sender) { display: none; }
+  .msg.outgoing .bubble { background: var(--out); color: #fff; border-end-end-radius: 5px; }
+  .msg.outgoing .msg-meta { text-align: end; }
+  .msg.queued .bubble { opacity: .72; }
+  .msg.queued .msg-meta::after { content: ', waiting for someone to join'; }
+
+  .msg.system, .msg.call { display: flex; flex-direction: column; align-items: center; color: var(--mid); font-size: 14px; text-align: center; margin-top: 12px; overflow-wrap: anywhere; }
+  .msg.call .c { display: inline-flex; align-items: center; gap: 8px; }
+  .msg.call svg { width: 16px; height: 16px; color: var(--accent); }
+  .msg.call.ended svg { color: var(--mid); }
+
+  .msg.file .bubble { padding: 8px; width: min(340px, 100%); }
+  .file-card { display: flex; align-items: center; gap: 10px; }
+  .file-icon { width: 44px; height: 44px; border-radius: 11px; flex: none; display: flex; align-items: center; justify-content: center; background: var(--green); color: #fff; font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; }
+  .msg.outgoing .file-icon { background: rgba(255,255,255,.17); }
+  .file-info { flex: 1; }
+  .file-name { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .file-size { font-size: 13px; opacity: .8; }
+  .file-progress { height: 4px; border-radius: 2px; margin-top: 6px; overflow: hidden; background: rgba(128,150,140,.35); }
+  .file-progress-bar { height: 100%; width: 0; background: var(--green-bright); }
+  .file-download { width: 44px; height: 44px; flex: none; display: flex; align-items: center; justify-content: center; border-radius: 11px; }
+  .file-download:hover { background: rgba(128,150,140,.25); }
+  .msg.file .msg-meta { padding-inline: 6px; }
+  .preview { display: block; width: 100%; border: 0; padding: 0; background: none; border-radius: 12px; overflow: hidden; margin-bottom: 8px; cursor: zoom-in; }
+  .preview img { display: block; width: 100%; max-height: 360px; object-fit: cover; }
+
+  .jump { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); box-shadow: var(--shadow); background: var(--green); color: #fff; z-index: 2; }
+  .jump:hover:not(:disabled) { background: var(--green-deep); }
+
+  /* Nobody else here yet */
+  .wait { display: none; }
+  body[data-peers="no"] .wait { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 14px; padding: 24px var(--pad); margin: auto; max-width: 520px; }
+  .wait h2 { font-size: clamp(24px, 3vw, 32px); line-height: 1.15; font-weight: 600; letter-spacing: -.02em; }
+  .wait p { color: var(--mid); text-wrap: pretty; }
+  .wait .pc { font-size: 18px; font-weight: 500; background: var(--soft); border-radius: 12px; padding: 12px 18px; overflow-wrap: anywhere; user-select: all; }
+  .wait .btn-row { justify-content: center; }
+  .chat[data-empty="yes"] .messages { flex: 0 1 auto; }
+  body[data-peers="no"] .chat[data-empty="no"] .wait { margin: 0 auto; padding-block: 8px; gap: 8px; }
+  body[data-peers="no"] .chat[data-empty="no"] .wait :is(h2, .pc) { display: none; }
+  .manual-room .for-room { display: none !important; }
+
+  .typing { min-height: 22px; padding-inline: calc(var(--pad) + 4px); font-size: 13px; color: var(--mid); }
+  .composer { padding: 4px var(--pad) max(14px, env(safe-area-inset-bottom)); }
+  .composer .box { display: flex; align-items: flex-end; gap: 2px; padding: 4px; background: var(--soft); border-radius: 18px; border: 1.5px solid transparent; }
+  .composer .box:focus-within { border-color: var(--green); }
+  .composer textarea { flex: 1; border: 0; background: none; outline: 0; resize: none; font-size: 16px; line-height: 24px; padding: 10px 4px; height: 44px; max-height: 168px; }
+  .composer textarea:disabled { cursor: not-allowed; }
+  .composer .icon-btn { border-radius: 13px; }
+  .composer .icon-btn:hover:not(:disabled) { background: var(--soft-2); }
+  #btnSend:not(:disabled) { background: var(--green); color: #fff; }
+  #btnSend:hover:not(:disabled) { background: var(--green-deep); }
+  .drop { position: absolute; inset: 10px; z-index: 5; display: none; align-items: center; justify-content: center; font-size: 22px; font-weight: 600; color: #fff; background: rgba(0,88,68,.93); border-radius: 18px; pointer-events: none; }
+  .chat.dragging .drop { display: flex; }
+
+  /* ── Over everything ── */
+  .call-banner {
+    position: fixed; z-index: 90; top: max(16px, env(safe-area-inset-top)); left: 50%; width: min(440px, calc(100vw - 24px));
+    transform: translate(-50%, -140%); visibility: hidden; transition: transform .3s cubic-bezier(.2,.9,.3,1), visibility .3s;
+    background: var(--green-deep); color: #fff; border-radius: 18px; padding: 16px; box-shadow: var(--shadow);
+  }
+  .call-banner.show { transform: translate(-50%, 0); visibility: visible; }
+  .call-banner .text { font-weight: 600; font-size: 17px; margin-bottom: 14px; }
+  .call-banner small { display: block; font-size: 14px; font-weight: 400; opacity: .9; }
+  .call-banner .btn-row .btn { flex: 1; }
+  .call-banner .btn { background: rgba(255,255,255,.16); color: #fff; }
+  .call-banner .btn:hover { background: rgba(255,255,255,.26); }
+  .call-banner .btn-primary, .call-banner .btn-primary:hover { background: #fff !important; color: var(--green-deep); }
+
   .toast {
-    position: fixed; bottom: 24px; left: 50%;
-    transform: translateX(-50%) translateY(20px);
-    background: var(--bg-2); border: 1px solid var(--line-2);
-    color: var(--text); padding: 12px 22px; border-radius: 4px;
-    font-family: var(--mono); font-size: 11px; letter-spacing: 0.12em;
-    text-transform: uppercase; opacity: 0;
-    transition: all 0.3s ease; z-index: 100; pointer-events: none;
+    position: fixed; z-index: 100; left: 50%; bottom: 96px; max-width: calc(100vw - 32px); transform: translate(-50%, 12px); opacity: 0; pointer-events: none;
+    background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-size: 14px; font-weight: 500; transition: opacity .2s, transform .2s; text-align: center;
   }
-  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
-  .toast.error { border-color: var(--danger); color: var(--danger); }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+  .toast.error { background: var(--danger); color: #fff; }
+  :root[data-theme="dark"] .toast.error { color: #24100d; }
 
-  /* Empty-state CTA is mobile-only (desktop has the handshake panel visible) */
-  .empty-cta { display: none; }
-  @media (max-width: 900px) { .empty-cta { display: inline-block; } }
+  dialog { margin: auto; border: 0; color: var(--ink); background: var(--bg); border-radius: 20px; padding: 26px; width: min(460px, calc(100vw - 28px)); max-height: calc(100dvh - 28px); box-shadow: var(--shadow); }
+  dialog::backdrop { background: rgba(0,30,22,.62); }
+  dialog h2 { font-size: 23px; line-height: 1.2; letter-spacing: -.02em; font-weight: 600; margin-bottom: 8px; }
+  dialog > p { color: var(--mid); margin-bottom: 18px; }
+  dialog .fp { background: var(--soft); border-radius: 12px; padding: 12px 14px; font-size: 15px; margin-bottom: 16px; }
+  dialog .btn-row { margin-top: 18px; }
+  dialog .btn-row .btn { flex: 1 1 auto; }
+  #viewer { width: auto; max-width: calc(100vw - 28px); padding: 10px; }
+  #viewer img { display: block; max-width: 100%; max-height: calc(100dvh - 130px); border-radius: 12px; margin: auto; }
+  #viewer .btn-row { margin-top: 10px; }
 
-  /* Mobile settings button (hidden on desktop) */
-  .settings-btn {
-    display: none;
-    background: transparent; border: 1px solid var(--line);
-    border-radius: 4px; color: var(--text-mid);
-    width: 36px; height: 36px;
-    align-items: center; justify-content: center;
-    cursor: pointer; transition: all 0.15s ease;
-    position: relative;
+  .narrow-only { display: none; }
+  @media (max-width: 860px) {
+    .narrow-only { display: inline-flex; }
+    body[data-stage] .app { grid-template-columns: minmax(0, 1fr); }
+    body[data-stage="home"] .app { display: block; overflow-y: auto; overscroll-behavior: contain; }
+    body[data-stage="home"] .side { overflow: visible; padding-inline: 20px; }
+    .hero { height: 24dvh; min-height: 150px; }
+    .hero .dial { height: 560px; width: 560px; left: 9vw; }
+    .hero p { display: none; }
+    .join { margin: 0; padding: 0; }
+    .join > p { margin: 10px 0 20px; }
+    .more { margin: 0; }
+    body[data-stage="room"] .app[data-view="setup"] .chat, body[data-stage="room"] .app[data-view="chat"] .side { display: none; }
+    body[data-stage="room"] .side { border: 0; }
+    .bar { padding-inline: 8px; --pad: 8px; }
+    .messages { padding-inline: 12px; }
+    .msg { grid-template-columns: 30px minmax(0, 1fr); column-gap: 8px; }
+    .msg .ava { width: 30px; height: 30px; font-size: 13px; }
+    .composer { padding-inline: 10px; }
   }
-  .settings-btn:hover { color: var(--text); border-color: var(--line-2); }
-  .settings-btn svg { width: 18px; height: 18px; }
-  .settings-btn .alert-dot {
-    position: absolute; top: 6px; right: 6px;
-    width: 6px; height: 6px; border-radius: 50%;
-    background: var(--danger); opacity: 0;
-    transition: opacity 0.2s ease;
-  }
-  .settings-btn.has-alert .alert-dot { opacity: 1; }
-  .settings-btn .icon-close { display: none; }
-  .settings-btn.open .icon-open { display: none; }
-  .settings-btn.open .icon-close { display: inline; }
-  .settings-btn.open {
-    color: var(--dp-green-bright);
-    border-color: var(--dp-green-bright);
-  }
-
-  @media (max-width: 900px) {
-    main {
-      display: flex;
-      flex-direction: column;
-      min-height: 0;
-    }
-    .handshake, .chat { flex: 1 1 auto; min-height: 0; }
-    .settings-btn { display: inline-flex; }
-
-    main[data-view="setup"] .chat { display: none; }
-    main[data-view="chat"]  .handshake { display: none; }
-
-    .handshake {
-      border-right: none; border-bottom: 1px solid var(--line);
-      padding: 18px 16px;
-    }
-    .panel-title { font-size: 18px; margin-bottom: 4px; }
-    .panel-subtitle { font-size: 11px; margin-bottom: 16px; }
-    .room-panel { padding: 12px 14px; margin-bottom: 14px; }
-    .identity-card { padding: 12px 14px; }
-    .mic-card { padding: 10px 12px; margin-bottom: 14px; }
-    .recent-peers { padding: 12px; }
-
-    .messages { padding: 14px 16px; gap: 10px; }
-    /* On phones the 70% cap leaves bubbles awkwardly narrow; let
-       them use most of the row so long-form chat is readable. */
-    .msg { max-width: 85%; }
-    .msg.system, .msg.call { max-width: 92%; }
-    .composer { padding: 12px 14px; gap: 8px; }
-    .composer input[type="text"] { padding: 10px 12px; font-size: 14px; }
-
-    header { padding: 10px 14px; gap: 8px; }
-    .header-right { flex-wrap: wrap; justify-content: flex-end; row-gap: 6px; }
-    .brand-name { font-size: 18px; }
-    .brand-sub { font-size: 9px; }
-    .brand-mark { width: 32px; height: 32px; }
-    .status, .call-pill { padding: 5px 9px; font-size: 9px; }
-    .peer-pill { padding: 4px 8px; font-size: 10px; }
-    /* When connected, the peer-pill already shows the room state, so the
-       status pill ("Channel secure · N peers") is redundant on mobile. */
-    .peer-pill.connected ~ .status { display: none; }
-    /* Drop the "On Air" / "Idle" / "Muted" label — the level meter and the
-       button colors already convey state, and we need the width back. */
-    .call-pill #callLabel { display: none; }
-    .call-pill { padding-left: 8px; gap: 8px; }
-
-    textarea.code { font-size: 11px; min-height: 80px; }
-    .step { margin-bottom: 18px; }
-    .btn { padding: 9px 14px; font-size: 10px; }
-    .btn-row { gap: 8px; }
-
-    /* Empty state scales down */
-    .empty-state .glyph { font-size: 48px; }
-    .empty-state h2 { font-size: 22px; }
-    .empty-state p { font-size: 12px; padding: 0 16px; }
-  }
-
-  @media (max-width: 420px) {
-    .handshake { padding: 14px 12px; }
-    .messages { padding: 12px 12px; }
-    .composer { padding: 10px 12px; }
-    header { padding: 8px 12px; }
-    .header-right { gap: 6px; }
-    .brand-sub { display: none; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before { animation: none !important; transition: none !important; }
   }
 </style>
 </head>
-<body>
+<body data-stage="home" data-peers="no">
 
-<div class="app">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-phone" viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v12M6 11l6 6 6-6M5 21h14"/></symbol>
+</svg>
 
-  <!-- ───────────────────────── HEADER ───────────────────────── -->
-  <header>
-    <div class="brand">
-      <div class="brand-mark"></div>
-      <div>
-        <div class="brand-name">CIPHER</div>
-        <div class="brand-sub">Encrypted Peer Channel · v7.0</div>
+<div class="app" id="mainView" data-view="setup">
+
+  <!-- ───────── Join screen picture: the dial ───────── -->
+  <section class="hero" aria-hidden="true">
+    <svg class="dial" viewBox="-200 -200 400 400"></svg>
+    <p id="heroNote">The dial turns with your passcode. <b>Same passcode, same mark.</b></p>
+  </section>
+
+  <!-- ───────── Side: join form, then room details ───────── -->
+  <aside class="side">
+    <div class="top">
+      <div class="brand">
+        <svg viewBox="-16 -16 32 32" aria-hidden="true"><circle r="15" fill="#008755"/><circle r="9.5" fill="#005844"/><circle r="4" fill="#fff"/><path d="M-15-2.6H-4.4a5 5 0 0 0 0 5.2H-15z" fill="#26D07C"/></svg>
+        Cipher
       </div>
+      <button type="button" class="btn narrow-only room-only settings-btn" id="btnBackToChat">Back to chat</button>
+      <button type="button" class="icon-btn" id="btnTheme"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg></button>
     </div>
 
-    <div class="header-right">
-      <!-- Peer pill (visible when connected) -->
-      <div class="peer-pill" id="peerPill">
-        <div class="peer-avatar" id="peerAvatar">?</div>
-        <span class="peer-name" id="peerName">—</span>
-        <span class="peer-trust" id="peerTrust">unverified</span>
-      </div>
-
-      <!-- Call controls (visible when connected) -->
-      <div class="call-pill" id="callPill" style="display:none;">
-        <span id="callLabel">Idle</span>
-        <span class="lvl" id="callLevel">
-          <span></span><span></span><span></span><span></span><span></span>
-        </span>
-        <!-- Speaker/earpiece toggle — only rendered inside the Android app
-             (window.CipherNative), where call audio defaults to the earpiece. -->
-        <button class="call-btn mute" id="btnSpeaker" title="Speaker on/off" style="display:none;">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
-        </button>
-        <button class="call-btn mute" id="btnMute" title="Mute" disabled>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
-        </button>
-        <button class="call-btn start" id="btnCall" title="Start voice call">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
-        </button>
-      </div>
-
-      <div class="status" id="status" data-state="disconnected">
-        <span class="status-dot"></span>
-        <span id="statusText">Disconnected</span>
-        <span class="quality-bar" id="qualityBar" style="display:none;">
-          <span></span><span></span><span></span>
-        </span>
-      </div>
-
-      <!-- Mobile: toggle setup/handshake drawer -->
-      <button type="button" class="settings-btn" id="btnSettings" aria-label="Open setup" title="Setup">
-        <svg class="icon-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-        <svg class="icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-        <span class="alert-dot"></span>
-      </button>
+    <div class="join home-only">
+      <h1>Same passcode, same room.</h1>
+      <p>Messages, files and calls are encrypted between your devices. The server only introduces you to each other.</p>
+      <form id="joinForm" autocomplete="off">
+        <div>
+          <label class="f" for="nickInput">Your name</label>
+          <input class="field" id="nickInput" maxlength="40" placeholder="What others will see" dir="auto" autocomplete="off" />
+        </div>
+        <div>
+          <label class="f" for="roomPasscode">Passcode</label>
+          <div class="pass">
+            <input class="field" id="roomPasscode" placeholder="At least 6 characters" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="go" />
+            <button type="button" class="btn" id="btnGenPass">Create one</button>
+          </div>
+        </div>
+        <button type="submit" class="btn btn-primary go" id="btnJoinRoom">Join room</button>
+      </form>
+      <div class="room-status" id="roomStatus" role="status" style="margin-top:10px"></div>
     </div>
-  </header>
 
-  <!-- ───────────────────────── INCOMING CALL BANNER ───────────────────────── -->
-  <div class="call-banner" id="callBanner">
-    <div class="icon">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px;"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+    <div class="clipboard-banner home-only" id="clipboardBanner">
+      <div style="flex:1">You copied a connection code. Use it to connect?</div>
+      <button class="btn btn-primary" id="btnUseClipboard">Use it</button>
     </div>
-    <div class="text">
-      Incoming Voice Call
-      <small>Peer is requesting voice channel</small>
+
+    <!-- Room details -->
+    <div class="mark room-only for-room">
+      <svg class="dial" viewBox="-200 -200 400 400" aria-hidden="true"></svg>
+      <div class="cap"><span>Room mark</span><span class="code" id="markCode"></span></div>
     </div>
-    <button class="btn btn-primary" id="btnAcceptCall">Accept</button>
-    <button class="btn" id="btnDeclineCall">Decline</button>
-  </div>
-
-  <!-- ───────────────────────── MAIN ───────────────────────── -->
-  <main id="mainView" data-view="chat">
-
-    <aside class="handshake">
-      <h1 class="panel-title">Connect</h1>
-      <p class="panel-subtitle">
-        Share a passcode to join the same room, or use the manual handshake
-        below to pair without any signaling server at all.
-      </p>
-
-      <!-- Recent peers (quick reconnect) -->
-      <div class="recent-peers" id="recentPeers">
-        <div class="recent-peers-title">Reconnect to Known Peer</div>
-        <div id="recentPeersList"></div>
-      </div>
-
-      <!-- Clipboard auto-detect banner -->
-      <div class="clipboard-banner" id="clipboardBanner">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="4" rx="1" ry="1"/><path d="M5 6h14v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6z"/></svg>
-        <div class="cb-text">
-          <strong>Handshake code detected in clipboard.</strong>
-          Click to auto-fill and connect.
-        </div>
-        <button class="btn btn-primary" id="btnUseClipboard" style="padding:6px 12px; font-size:9px;">Use</button>
-      </div>
-
-      <!-- Identity card (persistent) -->
-      <div class="identity-card" id="identityCard">
-        <div class="id-row">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-          <div class="id-text">
-            <div class="id-title">Your Identity <span id="identityStatus"></span></div>
-            <div class="id-nickname empty" id="myNickname">
-              <span id="myNicknameText">Set a nickname</span>
-              <button class="id-nickname-edit" id="btnEditNickname" title="Edit nickname">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-              </button>
-            </div>
-            <div class="id-fingerprint" id="identityFingerprint">Generating…</div>
-          </div>
-        </div>
-        <div class="id-actions">
-          <button class="id-mini-btn" id="btnVerifyId">Verify Peer</button>
-          <button class="id-mini-btn danger" id="btnRotateId">Rotate Identity</button>
-        </div>
-      </div>
-
-      <!-- Mic permission card -->
-      <div class="mic-card" id="micCard">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
-        <div class="mic-text">
-          <div class="mic-title" id="micTitle">Microphone Required</div>
-          <div class="mic-sub" id="micSub">Grant access to enable voice calls. Chat works either way.</div>
-        </div>
-        <button class="btn" id="btnGrantMic">Grant</button>
-      </div>
-
-      <!-- Room-by-passcode (WebSocket relay) -->
-      <div class="room-panel">
-        <div class="room-title">Join by Passcode</div>
-        <div class="room-sub">
-          Share a passcode with your peers. Everyone who enters the same code is paired through our relay.
-          The server only sees ciphertext — your messages, keys, and SDP stay private.
-        </div>
-        <input class="code" id="roomPasscode" placeholder="e.g. sunset-otter-42" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" inputmode="text" />
-        <div class="btn-row" style="margin-top:10px;">
-          <button class="btn btn-primary" id="btnJoinRoom">Join Room</button>
-          <button class="btn" id="btnLeaveRoom" disabled>Leave</button>
-        </div>
-        <div class="room-status" id="roomStatus"></div>
-      </div>
-
-      <!-- Manual (serverless) handshake. Collapsed while a passcode room
-           is active so the two connection methods stop competing. -->
-      <details class="manual-handshake" id="manualHandshake">
-        <summary>Manual handshake (no relay)</summary>
-      <div class="role-toggle" role="tablist">
-        <button id="roleHost" class="active" data-role="host">Host</button>
-        <button id="roleJoiner" data-role="joiner">Joiner</button>
-      </div>
-
-      <!-- Host -->
-      <div id="hostPane">
-        <div class="step active" id="step-h1">
-          <div class="step-header">
-            <div class="step-num">1</div>
-            <div class="step-label">Generate Offer</div>
-          </div>
-          <div class="btn-row">
-            <button class="btn btn-primary" id="btnGenOffer">Generate Offer</button>
-          </div>
-          <textarea class="code" id="offerOut" readonly placeholder="Your offer code will appear here…" style="margin-top:10px;"></textarea>
-          <div class="btn-row">
-            <button class="btn" id="btnCopyOffer" disabled>Copy Code</button>
-            <button class="btn" id="btnShareOffer" disabled>Copy Link</button>
-          </div>
-          <div class="hint">Send the code or the link to your peer through any private channel.</div>
-        </div>
-
-        <div class="step" id="step-h2">
-          <div class="step-header">
-            <div class="step-num">2</div>
-            <div class="step-label">Paste Answer</div>
-          </div>
-          <textarea class="code" id="answerIn" placeholder="Paste the answer code or answer link from your peer…"></textarea>
-          <div class="btn-row">
-            <button class="btn btn-primary" id="btnAcceptAnswer" disabled>Accept Answer</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- Joiner -->
-      <div id="joinerPane" style="display:none;">
-        <div class="step active" id="step-j1">
-          <div class="step-header">
-            <div class="step-num">1</div>
-            <div class="step-label">Paste Offer</div>
-          </div>
-          <textarea class="code" id="offerIn" placeholder="Paste the offer code or offer link from the host…"></textarea>
-          <div class="btn-row">
-            <button class="btn btn-primary" id="btnGenAnswer">Generate Answer</button>
-          </div>
-        </div>
-
-        <div class="step" id="step-j2">
-          <div class="step-header">
-            <div class="step-num">2</div>
-            <div class="step-label">Send Answer</div>
-          </div>
-          <textarea class="code" id="answerOut" readonly placeholder="Your answer code will appear here…"></textarea>
-          <div class="btn-row">
-            <button class="btn" id="btnCopyAnswer" disabled>Copy Code</button>
-            <button class="btn" id="btnShareAnswer" disabled>Copy Link</button>
-          </div>
-          <div class="hint">Return the code or the link to the host. The channel will open automatically.</div>
-        </div>
-      </div>
-
-      </details>
-
-      <div class="btn-row" style="margin-top:24px;">
-        <button class="btn" id="btnReset">Reset Session</button>
-      </div>
-    </aside>
-
-    <!-- CHAT PANEL -->
-    <section class="chat">
-      <div class="member-bar" id="memberBar"></div>
-      <div class="messages" id="messages">
-        <div class="empty-state" id="emptyState">
-          <div class="glyph">∞</div>
-          <h2>Awaiting Channel</h2>
-          <p>Complete the handshake to establish a direct, encrypted connection between you and your peer.</p>
-          <button class="btn btn-primary empty-cta" id="btnOpenSetup" type="button" style="margin-top:14px;">Set Up Connection</button>
-          <div class="security-note">
-            <strong>END-TO-END ENCRYPTED</strong><br>
-            Text, files, and voice are secured by WebRTC's mandatory DTLS-SRTP layer. Nothing passes through any server. The data flows directly between the two devices.
-          </div>
-        </div>
-      </div>
-
-      <div class="composer">
-        <label class="icon-btn is-disabled" id="btnAttach" title="Send file" aria-label="Attach file">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/></svg>
-          <input type="file" id="fileInput" />
-        </label>
-        <input type="text" id="textInput" placeholder="Channel offline — complete handshake to begin…" disabled />
-        <button class="icon-btn" id="btnSend" disabled title="Send message">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-        </button>
-      </div>
+    <p class="note room-only for-room" style="margin-top:-12px">Everyone in this room sees the same mark. If someone’s is different, their passcode is too.</p>
+    <div class="btn-row room-only">
+      <button type="button" class="btn btn-primary for-room" data-invite style="flex:1">Invite</button>
+      <button type="button" class="btn btn-danger" id="btnLeaveRoom" style="flex:1" disabled>Leave</button>
+    </div>
+    <section class="room-only">
+      <h2 class="sec">People here</h2>
+      <div id="memberBar"></div>
     </section>
 
-  </main>
+    <div class="more">
+      <section class="recent-peers home-only" id="recentPeers" style="padding-top:16px">
+        <h2 class="sec">People you’ve verified</h2>
+        <div id="recentPeersList"></div>
+      </section>
+
+      <div class="mic-card" id="micCard" style="padding:14px 0">
+        <svg class="i" aria-hidden="true"><use href="#i-mic"/></svg>
+        <div class="t"><div class="mic-title" id="micTitle"></div><div class="note" id="micSub"></div></div>
+        <button class="btn" id="btnGrantMic">Allow</button>
+      </div>
+
+      <details id="identityCard">
+        <summary>Your identity key</summary>
+        <div class="in">
+          <p class="note">This code is unique to this browser. Someone can compare it with what they see to be sure it’s really you.</p>
+          <div class="fp" id="identityFingerprint">Creating…</div>
+          <button class="btn btn-danger" id="btnRotateId">Replace key</button>
+        </div>
+      </details>
+
+      <!-- Serverless handshake, the advanced path -->
+      <details class="home-only" id="manualHandshake">
+        <summary>Connect without the server</summary>
+        <div class="in">
+          <p class="note">Two people can pair by sending each other a code through any app you already trust.</p>
+          <div class="seg">
+            <button id="roleHost" class="active" data-role="host">I’m starting</button>
+            <button id="roleJoiner" data-role="joiner">I got a code</button>
+          </div>
+          <div id="hostPane">
+            <div class="step active" id="step-h1">
+              <div class="step-label">1. Create a code and send it</div>
+              <textarea class="field code" id="offerOut" readonly placeholder="Your code will appear here" aria-label="Your code"></textarea>
+              <div class="btn-row">
+                <button class="btn btn-primary" id="btnGenOffer">Create code</button>
+                <button class="btn" id="btnShareOffer" disabled>Copy link</button>
+                <button class="btn" id="btnCopyOffer" disabled>Copy code</button>
+              </div>
+            </div>
+            <div class="step" id="step-h2">
+              <div class="step-label">2. Paste the reply they send back</div>
+              <textarea class="field code" id="answerIn" placeholder="Reply code or link" aria-label="Reply code or link"></textarea>
+              <button class="btn btn-primary" id="btnAcceptAnswer" disabled>Connect</button>
+            </div>
+          </div>
+          <div id="joinerPane" style="display:none;">
+            <div class="step active" id="step-j1">
+              <div class="step-label">1. Paste the code you received</div>
+              <textarea class="field code" id="offerIn" placeholder="Code or link" aria-label="Code or link"></textarea>
+              <button class="btn btn-primary" id="btnGenAnswer">Create reply</button>
+            </div>
+            <div class="step" id="step-j2">
+              <div class="step-label">2. Send this reply back</div>
+              <textarea class="field code" id="answerOut" readonly placeholder="Your reply will appear here" aria-label="Your reply"></textarea>
+              <div class="btn-row">
+                <button class="btn" id="btnShareAnswer" disabled>Copy link</button>
+                <button class="btn" id="btnCopyAnswer" disabled>Copy code</button>
+              </div>
+              <p class="note">You’ll be connected as soon as they open it.</p>
+            </div>
+          </div>
+          <div class="note" id="manualStatus" role="status" style="margin-bottom:10px"></div>
+          <button class="btn" id="btnReset">Start over</button>
+        </div>
+      </details>
+    </div>
+  </aside>
+
+  <!-- ───────── Conversation ───────── -->
+  <section class="chat" id="chat" data-empty="yes" aria-label="Conversation">
+    <header class="bar">
+      <button type="button" class="icon-btn narrow-only" id="btnSettings" aria-label="Room details"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <div class="who" id="peerPill">
+        <div class="ava" id="peerAvatar">?</div>
+        <div class="t">
+          <div class="peer-line"><span class="solo">Your room</span><span id="peerName"></span><button type="button" id="peerTrust"></button></div>
+          <div class="status" id="status" data-state="disconnected">
+            <span class="status-dot"></span><span id="statusText">Not connected</span>
+            <span class="quality-bar" id="qualityBar" style="display:none;" title="Connection quality"><span></span><span></span><span></span></span>
+          </div>
+        </div>
+      </div>
+      <button type="button" class="icon-btn for-room" data-invite aria-label="Invite someone" title="Invite someone"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6.5 7-6.5s7 2.500 7 6.500M19 7v6M16 10h6"/></svg></button>
+      <div class="call-pill" id="callPill" style="display:none;">
+        <span class="lvl" id="callLevel" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></span>
+        <span id="callLabel">Idle</span><span id="callTime"></span><span id="callPeople"></span>
+        <!-- Speaker/earpiece toggle: only inside the Android app
+             (window.CipherNative), where call audio defaults to the earpiece. -->
+        <button class="call-btn" id="btnSpeaker" title="Switch to speaker" aria-label="Speaker" style="display:none;"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4zM15.500 8.500a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg></button>
+        <button class="call-btn" id="btnMute" title="Mute" aria-label="Mute" disabled><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-mic"/><path class="slash" d="M3 3l18 18" style="display:none"/></svg></button>
+        <button class="call-btn start" id="btnCall" title="Start voice call" aria-label="Start voice call"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg></button>
+      </div>
+    </header>
+
+    <div class="stream">
+      <div class="messages" id="messages" role="log" aria-live="polite" tabindex="0" aria-label="Messages"></div>
+      <div class="wait" id="waitCard">
+        <h2>You’re the only one here</h2>
+        <p class="for-room" id="waitText">Send the invite link, or read out the passcode. Anything you write now is delivered when someone joins.</p>
+        <div class="pc for-room" id="waitCode" dir="auto"></div>
+        <div class="btn-row for-room">
+          <button type="button" class="btn btn-primary" data-invite>Share invite link</button>
+          <button type="button" class="btn" id="btnCopyPass">Copy passcode</button>
+        </div>
+      </div>
+      <button type="button" class="btn jump" id="btnJump" hidden>Latest messages</button>
+    </div>
+
+    <div class="typing" id="typing" aria-live="polite"></div>
+    <div class="composer">
+      <div class="box">
+        <label class="icon-btn is-disabled" id="btnAttach" title="Send a file">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M21.440 11.050l-9.190 9.190a6 6 0 01-8.490-8.490l9.190-9.190a4 4 0 015.660 5.660l-9.200 9.190a2 2 0 01-2.830-2.830l8.490-8.480"/></svg>
+          <input type="file" id="fileInput" multiple disabled aria-label="Send a file" />
+        </label>
+        <textarea id="textInput" rows="1" dir="auto" enterkeyhint="send" aria-label="Message" placeholder="Not connected" disabled></textarea>
+        <button type="button" class="icon-btn" id="btnSend" disabled title="Send" aria-label="Send"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V5M5 12l7-7 7 7"/></svg></button>
+      </div>
+    </div>
+    <div class="drop">Drop files to send</div>
+  </section>
 </div>
 
-<!-- Hidden audio element for remote stream -->
-<audio id="remoteAudio" autoplay></audio>
-
-<!-- Verification modal -->
-<div class="verify-overlay" id="verifyOverlay">
-  <div class="verify-modal">
-    <h3>Verify Peer Identity</h3>
-    <p>Read these codes aloud to your peer over a trusted channel (phone call, in person). If both codes match on both screens, the connection is verified — no man-in-the-middle is possible.</p>
-    <div class="fp-label">Your Identity</div>
-    <div class="fingerprint-display" id="myFpDisplay">—</div>
-    <div class="fp-label">Peer's Identity <span id="peerSelfNickname" style="color:var(--text-mid); text-transform:none; letter-spacing:normal; font-family:var(--body); font-size:11px; margin-left:8px;"></span></div>
-    <div class="fingerprint-display" id="peerFpDisplay">—</div>
-    <div class="fp-label" style="margin-top:18px;">Save Peer As (optional local label)</div>
-    <input type="text" id="peerNicknameInput" placeholder="e.g. Ahmad — Lab"
-      style="width:100%; background:var(--bg-0); border:1px solid var(--line); color:var(--text);
-             padding:10px 12px; border-radius:4px; font-family:var(--body); font-size:14px;
-             margin-bottom:18px; transition:border-color 0.2s ease;" />
-    <div class="verify-actions">
-      <button class="btn btn-primary" id="btnConfirmVerify">Codes Match · Trust Peer</button>
-      <button class="btn" id="btnCloseVerify">Close</button>
-    </div>
+<div class="call-banner" id="callBanner" role="alertdialog" aria-label="Incoming voice call">
+  <div class="text">Voice call<small>Someone is calling</small></div>
+  <div class="btn-row">
+    <button class="btn" id="btnDeclineCall">Decline</button>
+    <button class="btn btn-primary" id="btnAcceptCall">Join call</button>
   </div>
 </div>
 
-<div class="toast" id="toast"></div>
+<audio id="remoteAudio" autoplay></audio>
+
+<dialog id="verifyOverlay" aria-labelledby="verifyTitle">
+  <h2 id="verifyTitle">Is it really them?</h2>
+  <p>Compare these codes in person or on a phone call. If both match on both screens, nobody is in between you.</p>
+  <h2 class="sec" style="letter-spacing:0">Your code</h2>
+  <div class="fp" id="myFpDisplay"></div>
+  <h2 class="sec" style="letter-spacing:0"><span id="peerSelfNickname">Their code</span></h2>
+  <div class="fp" id="peerFpDisplay"></div>
+  <label class="f" for="peerNicknameInput">Save them as</label>
+  <input type="text" class="field" id="peerNicknameInput" maxlength="40" dir="auto" placeholder="A name only you see" />
+  <div class="btn-row">
+    <button class="btn" id="btnCloseVerify">Not now</button>
+    <button class="btn btn-primary" id="btnConfirmVerify">Codes match</button>
+  </div>
+</dialog>
+
+<dialog id="askDialog" aria-labelledby="askTitle">
+  <h2 id="askTitle"></h2><p id="askBody"></p>
+  <div class="btn-row"><button class="btn" id="askNo"></button><button class="btn btn-primary" id="askYes"></button></div>
+</dialog>
+
+<dialog id="viewer" aria-label="Image">
+  <img alt="" />
+  <div class="btn-row"><button class="btn" id="viewerClose">Close</button><a class="btn btn-primary" id="viewerSave">Save image</a></div>
+</dialog>
+
+<div class="toast" id="toast" role="status"></div>
 
 <script>
 /* ════════════════════════════════════════════════════════════════════════
@@ -1110,18 +634,14 @@
     clipboardBanner:   $('clipboardBanner'),
     btnUseClipboard:   $('btnUseClipboard'),
     identityCard:        $('identityCard'),
-    identityStatus:      $('identityStatus'),
     identityFingerprint: $('identityFingerprint'),
-    myNickname:          $('myNickname'),
-    myNicknameText:      $('myNicknameText'),
-    btnEditNickname:     $('btnEditNickname'),
+    nickInput:           $('nickInput'),
     peerPill:            $('peerPill'),
     peerAvatar:          $('peerAvatar'),
     peerName:            $('peerName'),
     peerTrust:           $('peerTrust'),
     peerSelfNickname:    $('peerSelfNickname'),
     peerNicknameInput:   $('peerNicknameInput'),
-    btnVerifyId:         $('btnVerifyId'),
     btnRotateId:         $('btnRotateId'),
     verifyOverlay:    $('verifyOverlay'),
     myFpDisplay:      $('myFpDisplay'),
@@ -1145,6 +665,8 @@
     btnShareAnswer: $('btnShareAnswer'),
     mainView:      $('mainView'),
     btnSettings:   $('btnSettings'),
+    btnBackToChat: $('btnBackToChat'),
+    manualHandshake: $('manualHandshake'),
     roomPasscode:  $('roomPasscode'),
     btnJoinRoom:   $('btnJoinRoom'),
     btnLeaveRoom:  $('btnLeaveRoom'),
@@ -1152,7 +674,6 @@
     btnReset:      $('btnReset'),
     messages:      $('messages'),
     memberBar:     $('memberBar'),
-    emptyState:    $('emptyState'),
     textInput:     $('textInput'),
     btnSend:       $('btnSend'),
     btnAttach:     $('btnAttach'),
@@ -1225,27 +746,197 @@
   const setStatus = (state, text) => {
     els.status.dataset.state = state;
     els.statusText.textContent = text;
+    $('manualStatus').textContent = state === 'disconnected' ? '' : text;
   };
 
-  /* ── Mobile view switcher (WhatsApp-style: chat is default,
-     gear opens the setup drawer, X closes it) ──────────────── */
-  const setMobileView = (view) => {
-    if (!els.mainView) return;
-    els.mainView.dataset.view = view;
-    if (els.btnSettings) {
-      els.btnSettings.classList.toggle('open', view === 'setup');
-      els.btnSettings.setAttribute('aria-label', view === 'setup' ? 'Close setup' : 'Open setup');
-      if (view === 'chat') els.btnSettings.classList.remove('has-alert');
-    }
+  /* ── Screens: "home" (join form) and "room" (conversation) ────
+     On phones the room has two views, chat and details; the system
+     back button walks chat → details like any messaging app. ── */
+  const narrowMq = matchMedia('(max-width: 860px)');
+  const baseTitle = document.title;
+  let unread = 0;
+  const showUnread = () => {
+    document.title = unread ? `(${unread}) ${baseTitle}` : baseTitle;
+    els.btnBackToChat.textContent = unread ? `Back to chat (${unread})` : 'Back to chat';
   };
-  if (els.btnSettings) {
-    els.btnSettings.addEventListener('click', () => {
-      const next = els.mainView.dataset.view === 'setup' ? 'chat' : 'setup';
-      setMobileView(next);
-    });
+  const chatInView = () => !document.hidden && document.body.dataset.stage === 'room' &&
+    (!narrowMq.matches || els.mainView.dataset.view === 'chat');
+  const flagUnread = () => { if (!chatInView()) { unread += 1; showUnread(); } };
+  const clearUnread = () => { if (unread && chatInView()) { unread = 0; showUnread(); } };
+  document.addEventListener('visibilitychange', clearUnread);
+
+  const setMobileView = (view) => {
+    els.mainView.dataset.view = view;
+    if (view !== 'chat') return;
+    if (narrowMq.matches && !history.state?.chat) history.pushState({ chat: 1 }, '');
+    clearUnread();
+    if (stick) scrollToEnd();
+  };
+  window.addEventListener('popstate', () => {
+    if (narrowMq.matches) els.mainView.dataset.view = history.state?.chat ? 'chat' : 'setup';
+  });
+  els.btnSettings.addEventListener('click', () => {
+    if (history.state?.chat) history.back(); else setMobileView('setup');
+  });
+  els.btnBackToChat.addEventListener('click', () => setMobileView('chat'));
+
+  const setStage = (stage) => {
+    const changed = document.body.dataset.stage !== stage;
+    document.body.dataset.stage = stage;
+    document.body.classList.toggle('manual-room', stage === 'room' && !roomDesired);
+    if (stage === 'room') {
+      els.btnLeaveRoom.disabled = false;
+      $('waitCode').textContent = roomDesired || '';
+      if (changed) { stick = true; setMobileView('chat'); }
+    } else {
+      if (changed && history.state?.chat) history.back();
+      els.mainView.dataset.view = 'setup';
+      unread = 0; showUnread();
+    }
+    renderMemberBar();
+    updateNicknameLockUI();
+  };
+
+  /* ── Scrolling: follow new messages only while at the bottom ── */
+  let stick = true;
+  let missed = 0, lastTop = 0;
+  const scrollToEnd = () => {
+    els.messages.scrollTop = els.messages.scrollHeight;
+    stick = true; missed = 0; $('btnJump').hidden = true;
+  };
+  els.messages.addEventListener('scroll', () => {
+    const m = els.messages;
+    if (!m.clientHeight) return;
+    // Content growing under us (an image loading) is not the person
+    // scrolling away; only an upward scroll lets go of the end.
+    if (m.scrollHeight - m.scrollTop - m.clientHeight < 80) stick = true;
+    else if (m.scrollTop < lastTop) stick = false;
+    lastTop = m.scrollTop;
+    if (stick) { missed = 0; $('btnJump').hidden = true; }
+  }, { passive: true });
+  $('btnJump').addEventListener('click', scrollToEnd);
+  if (typeof ResizeObserver === 'function') {
+    new ResizeObserver(() => { if (stick) scrollToEnd(); }).observe(els.messages);
   }
-  const btnOpenSetup = document.getElementById('btnOpenSetup');
-  if (btnOpenSetup) btnOpenSetup.addEventListener('click', () => setMobileView('setup'));
+  new MutationObserver(() => {
+    $('chat').dataset.empty = els.messages.querySelector('.msg:not(.system)') ? 'no' : 'yes';
+  }).observe(els.messages, { childList: true });
+
+  /* ── Theme ────────────────────────────────────────────────── */
+  const THEMES = { auto: 'match device', light: 'light', dark: 'dark' };
+  const labelTheme = () => {
+    const t = `Theme: ${THEMES[document.documentElement.dataset.themePref] || 'match device'}`;
+    $('btnTheme').title = t; $('btnTheme').setAttribute('aria-label', t);
+  };
+  $('btnTheme').addEventListener('click', () => {
+    const order = Object.keys(THEMES);
+    const next = order[(order.indexOf(document.documentElement.dataset.themePref) + 1) % order.length];
+    try { localStorage.setItem('cipher-theme', next); } catch {}
+    window.cipherApplyTheme();
+    document.documentElement.dataset.themePref = next;
+    labelTheme();
+    toast(`Theme: ${THEMES[next]}`);
+  });
+  labelTheme();
+
+  /* ── Dialogs (in-page, so they match the theme and never block) ── */
+  const ask = (title, body, yes, no = 'Cancel') => new Promise((resolve) => {
+    const d = $('askDialog');
+    $('askTitle').textContent = title; $('askBody').textContent = body;
+    $('askYes').textContent = yes; $('askNo').textContent = no;
+    let answer = false;
+    $('askYes').onclick = () => { answer = true; d.close(); };
+    $('askNo').onclick = () => d.close();
+    d.onclose = () => resolve(answer);
+    d.showModal();
+  });
+  for (const d of document.querySelectorAll('dialog')) {
+    d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
+  }
+
+  /* ── The dial ─────────────────────────────────────────────────
+     Three rings turned by a hash of the passcode. Everyone with the
+     same passcode gets the same mark, so a mistyped passcode is visible
+     at a glance instead of silently landing you in an empty room. The
+     mark is a one-way digest under its own label: it reveals nothing
+     about the room id or key beyond ~13 bits of the passcode's hash. ── */
+  const RINGS = [
+    { r: 196, text: 173, size: 23, fill: '#008755', set: [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'] },
+    { r: 148, text: 124, size: 20, fill: '#00704b', set: [...'ابتثجحخدذرزسشصضطظعغفقكلمنهوي'] },
+    { r: 99,  text: 77,  size: 27, fill: '#005844', set: [...'0123456789'] },
+  ];
+  const dials = Array.from(document.querySelectorAll('svg.dial'));
+  for (const svg of dials) {
+    svg.innerHTML = RINGS.map((g) => {
+      const step = 360 / g.set.length;
+      return `<circle cx="4" cy="7" r="${g.r}" fill="#00382b" opacity=".55"/>` +
+        `<g class="ring"><circle r="${g.r}" fill="${g.fill}"/>` +
+        g.set.map((ch, i) =>
+          `<g transform="rotate(${i * step})"><text x="${-g.text}" font-size="${g.size}" font-weight="500">${ch}</text>` +
+          `<path d="M${-g.r} 0h7" transform="rotate(${step / 2})" stroke="#fff" stroke-opacity=".45" stroke-width="1.500"/></g>`).join('') +
+        '</g>';
+    }).join('') +
+      '<circle cx="3" cy="5" r="54" fill="#00382b" opacity=".55"/><circle r="53" fill="#fff"/>' +
+      '<path d="M0-22a13 13 0 0 0-7 24L-11 24H11L7 2A13 13 0 0 0 0-22z" fill="#005844"/>' +
+      '<rect x="-199" y="-19" width="142" height="38" rx="9" fill="none" stroke="#26D07C" stroke-width="4"/>';
+  }
+  const ringAngle = [0, 0, 0];
+  let dialRun = 0;
+  const turnDial = async (passcode) => {
+    const run = ++dialRun;
+    const norm = (passcode || '').normalize('NFC').trim();
+    let at = [0, 0, 0];
+    if (norm) {
+      const h = new DataView(await crypto.subtle.digest('SHA-256',
+        new TextEncoder().encode('cipher-mark-v1|' + norm)));
+      if (run !== dialRun) return;
+      at = RINGS.map((g, i) => h.getUint32(i * 4) % g.set.length);
+    }
+    at.forEach((n, i) => {
+      // Take the short way round from wherever the ring is now.
+      const want = -n * 360 / RINGS[i].set.length;
+      ringAngle[i] += ((want - ringAngle[i]) % 360 + 540) % 360 - 180;
+      for (const svg of dials) {
+        svg.querySelectorAll('.ring')[i].style.transform = `rotate(${ringAngle[i]}deg)`;
+      }
+    });
+    $('markCode').textContent = norm ? at.map((n, i) => RINGS[i].set[n]).join(' ') : '';
+  };
+  els.roomPasscode.addEventListener('input', () => turnDial(els.roomPasscode.value));
+
+  // Three words to recognise it by, eight random characters to make it
+  // strong (~58 bits). The relay sees a hash of the passcode, so a short
+  // human-chosen one could be guessed offline.
+  const WORDS = ('amber anchor apple arrow autumn bamboo basil beacon birch bridge bronze cactus candle canyon cedar ' +
+    'cherry cloud clover cobalt comet coral cotton crystal delta desert dolphin dune eagle ember falcon fern flint ' +
+    'forest garden ginger glacier harbor hazel honey indigo island ivory jasmine jungle lagoon lantern lemon lotus ' +
+    'maple marble meadow mango mint moon nectar oasis ocean olive orbit orchid palm pearl pebble').split(' ');
+  const PASS_CHARS = 'abcdefghjkmnpqrstuvwxyz23456789x'; // 32 entries, no look-alikes
+  const makePasscode = () => {
+    const r = crypto.getRandomValues(new Uint8Array(11));
+    const c = [...r.slice(3)].map(b => PASS_CHARS[b & 31]).join('');
+    return [...r.slice(0, 3)].map(b => WORDS[b % WORDS.length]).concat(c.slice(0, 4), c.slice(4)).join('-');
+  };
+  $('btnGenPass').addEventListener('click', () => {
+    els.roomPasscode.value = makePasscode();
+    turnDial(els.roomPasscode.value);
+    setRoomStatus('New passcode ready. Join, then invite others with a link.', 'active');
+  });
+
+  /* ── Invites: the passcode rides in the URL hash, which browsers
+     never send to any server. ─────────────────────────────────── */
+  const shareInvite = async () => {
+    if (!roomDesired) return;
+    const url = `${location.origin}${location.pathname}#r=${encodeURIComponent(roomDesired)}`;
+    if (navigator.share && matchMedia('(pointer: coarse)').matches) {
+      try { await navigator.share({ title: 'Join my Cipher room', url }); return; }
+      catch (e) { if (e.name === 'AbortError') return; }
+    }
+    copy(url, 'Invite link');
+  };
+  for (const b of document.querySelectorAll('[data-invite]')) b.addEventListener('click', shareInvite);
+  $('btnCopyPass').addEventListener('click', () => copy(roomDesired || '', 'Passcode'));
+
   const setStep = (id, state) => {
     const el = els[id]; if (!el) return;
     el.classList.remove('active', 'done');
@@ -1258,7 +949,7 @@
     els.toast.classList.toggle('error', isError);
     els.toast.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => els.toast.classList.remove('show'), 2400);
+    toastTimer = setTimeout(() => els.toast.classList.remove('show'), isError ? 4200 : 2400);
   };
   const fmtSize = bytes => {
     if (bytes < 1024) return bytes + ' B';
@@ -1266,9 +957,30 @@
     if (bytes < 1024 * 1024 * 1024) return (bytes / 1024 / 1024).toFixed(1) + ' MB';
     return (bytes / 1024 / 1024 / 1024).toFixed(2) + ' GB';
   };
-  const fmtTime = d => {
-    const pad = n => String(n).padStart(2, '0');
-    return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  const timeFmt = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+  const fmtTime = d => timeFmt.format(d);
+  const fmtDay = ts => {
+    const d = new Date(ts), now = new Date();
+    const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(ts).setHours(0, 0, 0, 0)) / 86400000);
+    if (days === 0) return 'Today';
+    if (days === 1) return 'Yesterday';
+    return d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'long',
+      year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
+  };
+  // White initials stay readable on every one of these.
+  const AVATAR_COLORS = ['#007a4d', '#05747c', '#00426a', '#58585b', '#7a5200', '#8a2f5b'];
+  const paintAvatar = (el, name) => {
+    const label = String(name || '?');
+    el.textContent = (label.match(/[\p{L}\p{N}]/u) || ['?'])[0].toUpperCase();
+    let h = 0;
+    for (const ch of label) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+    el.style.background = AVATAR_COLORS[h % AVATAR_COLORS.length];
+    return el;
+  };
+  const makeAvatar = (name) => {
+    const el = document.createElement('span');
+    el.className = 'ava'; el.setAttribute('aria-hidden', 'true');
+    return paintAvatar(el, name);
   };
   const escapeHtml = s => String(s ?? '').replace(/[&<>"']/g, c =>
     ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c])
@@ -1572,7 +1284,7 @@
   };
 
   // Format fingerprint for human readability: groups of 4 chars
-  const formatFp = (fp) => fp ? fp.match(/.{1,4}/g).join(' ') : '—';
+  const formatFp = (fp) => fp ? fp.replace(/:/g, '').match(/.{1,4}/g).join(' ') : '—';
 
   // Load identity from IndexedDB or generate a fresh one
   const loadOrCreateIdentity = async () => {
@@ -1622,7 +1334,7 @@
   };
 
   const rotateIdentity = async () => {
-    if (!confirm('Rotate identity?\n\nAll peers who trusted you previously will see you as a new, unverified identity. They will need to re-verify your fingerprint.')) return;
+    if (!(await ask('Replace your identity key?', 'Everyone who verified you will see a new, unverified person. Your own list of verified people is cleared too. This can’t be undone.', 'Replace key'))) return;
     await idbDel(STORE_ID, 'main');
     // Also clear trusted peers — they trusted the OLD you
     const all = await idbAll(STORE_PEERS);
@@ -1631,7 +1343,8 @@
     myIdentity = null;
     await loadOrCreateIdentity();
     updateIdentityUI();
-    toast('Identity rotated');
+    renderRecentPeers();
+    toast('New identity key created');
   };
 
   const loadTrustedPeers = async () => {
@@ -1697,17 +1410,12 @@
 
     for (const peer of sorted) {
       const name = trustedPeerDisplayName(peer);
-      const initial = (name.match(/[A-Za-z\u0600-\u06FF]/) || [name[0] || '?'])[0].toUpperCase();
-      const row = document.createElement('div');
-      row.className = 'recent-peer-row';
-      row.innerHTML = `
-        <div class="recent-peer-avatar">${escapeHtml(initial)}</div>
-        <div class="recent-peer-info">
-          <div class="recent-peer-name">${escapeHtml(name)}</div>
-          <div class="recent-peer-meta">${peer.fingerprint.slice(0, 14)} · ${fmtRelative(peer.lastSeen)}</div>
-        </div>
-        <div class="recent-peer-action">Reconnect →</div>
-      `;
+      const row = document.createElement('button');
+      row.type = 'button'; row.className = 'person';
+      row.innerHTML = '<span class="n"><b dir="auto"></b><small></small></span><span class="btn">Send a code</span>';
+      row.querySelector('b').textContent = name;
+      row.querySelector('small').textContent = `Last seen ${fmtRelative(peer.lastSeen)}`;
+      row.prepend(makeAvatar(name));
       row.addEventListener('click', () => startReconnectTo(peer));
       els.recentPeersList.appendChild(row);
     }
@@ -1716,9 +1424,10 @@
   // One-click reconnect: jump to Host role, auto-generate offer, auto-copy to clipboard
   const startReconnectTo = async (peer) => {
     setRole('host');
+    els.manualHandshake.open = true;
     // Ensure we're scrolled into view so user sees what's happening
     els.btnGenOffer.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    toast(`Generating offer for ${trustedPeerDisplayName(peer)}…`);
+    toast(`Creating a code for ${trustedPeerDisplayName(peer)}…`);
     // Trigger the existing offer-generation flow
     els.btnGenOffer.click();
     // After offer is generated (code appears in textarea), auto-copy to clipboard
@@ -1728,11 +1437,11 @@
         if (els.offerOut.value && els.offerOut.value.length > 100) {
           try {
             await navigator.clipboard.writeText(els.offerOut.value);
-            toast('Offer copied — paste to peer (WhatsApp, Signal, etc)');
+            toast('Code copied. Send it to them in any app.');
             // Start watching clipboard for the peer's answer
             startClipboardWatcher('answer');
           } catch {
-            toast('Offer ready — click Copy then paste to peer');
+            toast('Code ready. Copy it and send it to them.');
           }
           return;
         }
@@ -1746,7 +1455,17 @@
      clipboard (e.g. they copied it from WhatsApp), prompt to use it.
      This skips the manual paste step. Requires clipboard-read permission
      which browsers prompt for on first access. ─────────────────────── */
+  // Reading the clipboard pops a browser permission prompt. Background
+  // checks may only run where the person has already allowed it.
+  const clipboardAllowed = async () => {
+    try { return (await navigator.permissions.query({ name: 'clipboard-read' })).state === 'granted'; }
+    catch { return false; }
+  };
+  const watchClipboardForOffer = async () => {
+    if (trustedPeers.size > 0 && await clipboardAllowed()) startClipboardWatcher('offer');
+  };
   const detectClipboardHandshake = async () => {
+    if (!(await clipboardAllowed())) return;
     if (!navigator.clipboard || !navigator.clipboard.readText) return;
     try {
       const text = await navigator.clipboard.readText();
@@ -1831,14 +1550,14 @@
           // We're host — paste this as the answer
           els.answerIn.value = text;
           els.answerIn.dispatchEvent(new Event('input'));
-          toast('Peer answer received — connecting…');
+          toast('Reply received, connecting…');
           stopClipboardWatcher();
         } else if (expecting === 'offer') {
           // We're joiner — paste this as the offer
           setRole('joiner');
           els.offerIn.value = text;
           els.offerIn.dispatchEvent(new Event('input'));
-          toast('Peer offer received — answering…');
+          toast('Code received, replying…');
           stopClipboardWatcher();
         }
       } catch {
@@ -1847,14 +1566,7 @@
     }, 2000);
   };
 
-  // Avatar initial: first letter of display name, uppercase
-  const peerInitial = () => {
-    const name = peerDisplayName();
-    if (!name) return '?';
-    const m = name.match(/[A-Za-z\u0600-\u06FF]/); // include Arabic
-    return (m ? m[0] : name[0]).toUpperCase();
-  };
-
+  let headerVerify = null; // who the header's Verify button refers to
   const updatePeerPillUI = () => {
     if (!peerIdentityFp) {
       els.peerPill.classList.remove('connected', 'trusted');
@@ -1864,25 +1576,18 @@
     const trusted = trustedPeers.has(peerIdentityFp);
     els.peerPill.classList.toggle('trusted', trusted);
     els.peerName.textContent = peerDisplayName();
-    els.peerAvatar.textContent = peerInitial();
-    els.peerTrust.textContent = trusted ? 'Verified' : 'Unverified';
+    paintAvatar(els.peerAvatar, peerDisplayName());
+    els.peerTrust.textContent = trusted ? 'Verified' : 'Verify';
+    headerVerify = { fp: peerIdentityFp, nick: peerSelfNickname };
   };
 
   const updateIdentityUI = () => {
     if (!myIdentity) {
-      els.identityFingerprint.textContent = 'Generating…';
-      els.identityStatus.textContent = '';
+      els.identityFingerprint.textContent = 'Creating…';
       return;
     }
     els.identityFingerprint.textContent = formatFp(myIdentity.fingerprint);
-    els.identityStatus.textContent = '';
-    if (myNickname) {
-      els.myNicknameText.textContent = myNickname;
-      els.myNickname.classList.remove('empty');
-    } else {
-      els.myNicknameText.textContent = 'Set a nickname';
-      els.myNickname.classList.add('empty');
-    }
+    if (document.activeElement !== els.nickInput) els.nickInput.value = myNickname;
   };
 
   // Sign the SDP fingerprint with our identity key, so peer can verify
@@ -2008,7 +1713,7 @@
         iceRestartInProgress = false;
       }
     }, 15000);
-    addSystem('Network change detected — refreshing connection');
+    addSystem('Network changed, refreshing the connection');
     try {
       const offer = await pc.createOffer({ iceRestart: true });
       await pc.setLocalDescription(offer);
@@ -2088,17 +1793,17 @@
     els.micCard.classList.remove('granted','denied');
     if (state === 'granted') {
       els.micCard.classList.add('granted');
-      els.micTitle.textContent = 'Microphone Ready';
-      els.micSub.textContent = 'Voice calls will be available once the channel is established.';
+      els.micTitle.textContent = 'Microphone ready';
+      els.micSub.textContent = 'It stays off until you join a call.';
       els.btnGrantMic.style.display = 'none';
     } else if (state === 'denied') {
       els.micCard.classList.add('denied');
-      els.micTitle.textContent = 'Microphone Denied';
-      els.micSub.textContent = 'Voice calls disabled. Chat still works. Update browser permissions to enable voice.';
+      els.micTitle.textContent = 'Microphone blocked';
+      els.micSub.textContent = 'Allow it in your browser’s site settings to make calls. Chat still works.';
       els.btnGrantMic.style.display = 'none';
     } else {
-      els.micTitle.textContent = 'Microphone Required';
-      els.micSub.textContent = 'Grant access to enable voice calls. Chat works either way.';
+      els.micTitle.textContent = 'Microphone';
+      els.micSub.textContent = 'Needed for calls only.';
       els.btnGrantMic.style.display = '';
     }
   };
@@ -2138,9 +1843,9 @@
     conn.onconnectionstatechange = () => {
       const s = conn.connectionState;
       switch (s) {
-        case 'connecting':   setStatus('connecting', 'Establishing channel…'); break;
+        case 'connecting':   setStatus('connecting', 'Connecting…'); break;
         case 'connected':
-          setStatus('connected',  'Channel secure');
+          setStatus('connected',  'Encrypted, direct');
           setMobileView('chat');
           updateNicknameLockUI();
           // Update lastSeen for trusted peers (don't auto-trust untrusted)
@@ -2151,14 +1856,14 @@
             renderRecentPeers();
           }
           break;
-        case 'disconnected': setStatus('disconnected', 'Disconnected');
-                             addSystem('Peer disconnected'); disableComposer(); endCallLocal();
+        case 'disconnected': setStatus('disconnected', 'Not connected');
+                             addSystem('They disconnected'); disableComposer(); endCallLocal();
                              updateNicknameLockUI(); break;
         case 'failed':       setStatus('failed',     'Connection failed');
                              addSystem('Connection failed'); disableComposer(); endCallLocal();
                              toast('Connection failed', true);
                              updateNicknameLockUI(); break;
-        case 'closed':       setStatus('disconnected', 'Disconnected');
+        case 'closed':       setStatus('disconnected', 'Not connected');
                              disableComposer(); endCallLocal();
                              updateNicknameLockUI(); break;
       }
@@ -2204,9 +1909,7 @@
 
     dc.onopen = () => {
       enableComposer();
-      els.emptyState?.remove();
-      addSystem('Secure channel established · End-to-end encrypted (DTLS-SRTP)');
-      toast('Connected');
+      setStage('room');
       els.callPill.style.display = 'flex';
       updateCallUI();
       // Resilience hooks
@@ -2223,29 +1926,26 @@
       if (peerIdentityFp) {
         const trusted = trustedPeers.has(peerIdentityFp);
         const name = peerDisplayName();
-        addSystem(trusted
-          ? `Connected to ${name} · trusted peer`
-          : `Connected to ${name} · identity not yet verified`);
+        addSystem(trusted ? `Connected to ${name}` : `Connected to ${name}, not verified yet`);
         loadAndRenderHistory('peer_' + peerIdentityFp);
       }
       renderMemberBar();
     };
 
     dc.onclose = () => {
-      addSystem('Channel closed');
+      addSystem('Connection closed');
       disableComposer();
       endCallLocal();
       stopKeepalive();
       stopQualityMonitor();
       releaseWakeLock();
       els.peerPill.classList.remove('connected', 'trusted');
+      renderMemberBar();
       // Re-arm clipboard watcher to catch reconnection attempts
-      if (trustedPeers.size > 0) {
-        setTimeout(() => startClipboardWatcher('offer'), 1000);
-      }
+      setTimeout(watchClipboardForOffer, 1000);
     };
 
-    dc.onerror = (e) => { console.error('DC error', e); addSystem('Channel error'); };
+    dc.onerror = (e) => { console.error('DC error', e); addSystem('Connection error'); };
 
     dc.onmessage = (ev) => handleIncoming(ev.data);
   };
@@ -2266,6 +1966,7 @@
         case 'call-accept': onPeerCallAccept(); break;
         case 'call-decline':onPeerCallDecline(); break;
         case 'call-end':    onPeerCallEnd(); break;
+        case 'typing':      showTyping(peerDisplayName() || 'Someone'); break;
         case 'ping':        /* just updates lastPeerActivity above */ break;
         case 'ice-restart-offer':  handleIceRestartOffer(msg); break;
         case 'ice-restart-answer': handleIceRestartAnswer(msg); break;
@@ -2292,20 +1993,98 @@
   // (ts ~= now) almost always slot in at the end and we auto-scroll;
   // older messages back-filled by gossip slot in above without yanking
   // the scroll position. Every msg div carries data-ts for comparison.
+  // Group neighbours: a day heading on the first row of each day, and no
+  // repeated name/avatar for quick consecutive messages from one person.
+  const decorate = (el) => {
+    if (!el) return;
+    const prev = el.previousElementSibling;
+    const ts = Number(el.dataset.ts || 0);
+    const day = fmtDay(ts);
+    const newDay = !prev || fmtDay(Number(prev.dataset.ts || 0)) !== day;
+    if (newDay) el.dataset.day = day; else delete el.dataset.day;
+    el.classList.toggle('cont', !newDay && !!el.dataset.from &&
+      prev.dataset.from === el.dataset.from && ts - Number(prev.dataset.ts) < 300000);
+  };
   const insertMsgByTs = (div, ts) => {
     div.dataset.ts = String(ts);
     const list = els.messages;
     const last = list.lastElementChild;
-    if (!last || Number(last.dataset.ts || 0) <= ts) {
+    const atEnd = !last || Number(last.dataset.ts || 0) <= ts;
+    if (atEnd) {
       list.appendChild(div);
-      list.scrollTop = list.scrollHeight;
-      return;
+    } else {
+      let before = null;
+      for (let i = list.children.length - 2; i >= 0; i--) {
+        if (Number(list.children[i].dataset.ts || 0) <= ts) { before = list.children[i]; break; }
+      }
+      if (before) before.after(div); else list.prepend(div);
     }
-    for (let i = list.children.length - 2; i >= 0; i--) {
-      const c = list.children[i];
-      if (Number(c.dataset.ts || 0) <= ts) { c.after(div); return; }
+    decorate(div);
+    decorate(div.nextElementSibling);
+    if (stick || (atEnd && div.classList.contains('outgoing'))) scrollToEnd();
+    else if (atEnd && div.classList.contains('incoming')) {
+      missed += 1;
+      $('btnJump').hidden = false;
+      $('btnJump').textContent = `${missed} new message${missed > 1 ? 's' : ''}`;
     }
-    list.prepend(div);
+  };
+
+  // Everything a peer controls is set with textContent, never as markup.
+  const linkify = (el, text) => {
+    let at = 0;
+    for (const m of text.matchAll(/https?:\/\/[^\s<>"']+/g)) {
+      const url = m[0].replace(/[.,;:!?)\]}،؛؟]+$/u, '');
+      let ok = false;
+      try { ok = /^https?:$/.test(new URL(url).protocol); } catch {}
+      if (!ok) continue;
+      el.append(text.slice(at, m.index));
+      const a = document.createElement('a');
+      a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = url;
+      el.append(a);
+      at = m.index + url.length;
+    }
+    el.append(text.slice(at));
+  };
+  // Row = avatar + (name, bubble). Returns the row and its bubble.
+  const makeRow = (kind, sender, ts, extra = '') => {
+    const div = document.createElement('div');
+    div.className = `msg ${kind} ${extra}`.trim();
+    div.dataset.from = `${kind}|${sender}`;
+    const body = document.createElement('div'); body.className = 'body';
+    const name = document.createElement('span'); name.className = 'msg-sender'; name.dir = 'auto'; name.textContent = sender;
+    const bubble = document.createElement('div'); bubble.className = 'bubble';
+    const meta = document.createElement('span'); meta.className = 'msg-meta'; meta.textContent = fmtTime(new Date(ts));
+    bubble.append(meta); body.append(name, bubble);
+    div.append(makeAvatar(sender), body);
+    return { div, bubble, meta };
+  };
+  const makeTextRow = (kind, text, sender, ts) => {
+    const { div, meta } = makeRow(kind, sender, ts);
+    const t = document.createElement('div'); t.className = 'text'; t.dir = 'auto';
+    linkify(t, String(text));
+    meta.before(t);
+    return div;
+  };
+
+  /* ── "Sara is typing". Older clients ignore the unknown kind. ── */
+  const typers = new Map(); // name -> expiry timer
+  const renderTyping = () => {
+    const names = [...typers.keys()];
+    $('typing').textContent = !names.length ? '' : names.length === 1 ? `${names[0]} is typing…` : `${names.length} people are typing…`;
+  };
+  const stopTyping = (name) => { clearTimeout(typers.get(name)); if (typers.delete(name)) renderTyping(); };
+  const showTyping = (name) => {
+    clearTimeout(typers.get(name));
+    typers.set(name, setTimeout(() => stopTyping(name), 4000));
+    renderTyping();
+  };
+  let typingSentAt = 0;
+  const sendTyping = () => {
+    if (Date.now() - typingSentAt < 2500) return;
+    typingSentAt = Date.now();
+    const s = JSON.stringify({ k: 'typing' });
+    if (meshInAnyRoom()) meshBroadcastString(s);
+    else if (dc && dc.readyState === 'open') { try { dc.send(s); } catch {} }
   };
 
   // Android wrapper bridge: when the page runs inside the Cipher APK,
@@ -2323,18 +2102,14 @@
   };
 
   const addMessage = (kind, text, senderOverride, gossipMeta) => {
-    els.emptyState?.remove();
-    const div = document.createElement('div');
-    div.className = `msg ${kind}`;
     let sender;
     if (senderOverride) sender = senderOverride;
     else if (kind === 'outgoing') sender = myNickname || 'You';
     else sender = peerDisplayName() || 'Peer';
     const ts = (gossipMeta && typeof gossipMeta.ts === 'number') ? gossipMeta.ts : Date.now();
-    div.innerHTML =
-      `<span class="msg-sender">${escapeHtml(sender)}</span>` +
-      `<div>${escapeHtml(text)}</div>` +
-      `<div class="msg-meta">${fmtTime(new Date(ts))}</div>`;
+    const div = makeTextRow(kind, text, sender, ts);
+    div.classList.add('new');
+    if (kind === 'incoming') stopTyping(sender);
     insertMsgByTs(div, ts);
     // Persist (fire-and-forget); prune occasionally.
     const cid = currentConversationId();
@@ -2349,12 +2124,9 @@
       idbAppendMessage(rec);
       if (Math.random() < 0.02) idbPruneRoomMessages(cid);
     }
-    // Mobile: flag the settings button if user is in Setup drawer when
-    // an incoming message arrives (so they notice there's new chat)
-    if (kind === 'incoming' && els.mainView && els.mainView.dataset.view === 'setup') {
-      els.btnSettings?.classList.add('has-alert');
-    }
+    if (kind === 'incoming') flagUnread();
     if (kind === 'incoming') notifyNative(sender, text);
+    return div;
   };
 
   let historyLoadedFor = null; // conversation id we've already rendered
@@ -2370,15 +2142,9 @@
       idbListRoomFiles(cid),
     ]);
     if (!msgs.length && !files.length) return;
-    els.emptyState?.remove();
     msgs.sort((a, b) => (a.ts || 0) - (b.ts || 0) || (a.id || 0) - (b.id || 0));
     for (const m of msgs) {
-      const div = document.createElement('div');
-      div.className = `msg ${m.kind}`;
-      div.innerHTML =
-        `<span class="msg-sender">${escapeHtml(m.sender || 'Peer')}</span>` +
-        `<div>${escapeHtml(m.text || '')}</div>` +
-        `<div class="msg-meta">${fmtTime(new Date(m.ts || Date.now()))}</div>`;
+      const div = makeTextRow(m.kind, m.text || '', m.sender || 'Peer', m.ts || Date.now());
       insertMsgByTs(div, m.ts || 0);
     }
     // Rehydrate persisted files. Each row holds the blob + metadata,
@@ -2388,27 +2154,10 @@
     for (const f of files) {
       const kind = f.kind || 'incoming';
       const senderLabel = f.sender || (kind === 'outgoing' ? (myNickname || 'You') : 'Peer');
-      const div = addFileMessage(kind, f.name, f.size, f.id, senderLabel);
-      // addFileMessage uses Date.now() for positioning; reposition by
-      // the file's actual ts so historical files stay in order.
-      div.dataset.ts = String(f.ts || 0);
-      // Move into correct position among existing children.
-      const list = els.messages;
-      let placed = false;
-      for (let i = list.children.length - 2; i >= 0; i--) {
-        const c = list.children[i];
-        if (Number(c.dataset.ts || 0) <= (f.ts || 0)) {
-          c.after(div); placed = true; break;
-        }
-      }
-      if (!placed) list.prepend(div);
+      const div = addFileMessage(kind, f.name, f.size, f.id, senderLabel, f.ts || 0);
       if (f.blob) finishFileMessage(div, f.blob, f.name);
     }
-    const total = msgs.length + files.length;
-    const divider = document.createElement('div');
-    divider.className = 'msg system';
-    divider.textContent = `— ${total} item${total > 1 ? 's' : ''} restored from this room —`;
-    insertMsgByTs(divider, Date.now());
+    scrollToEnd();
   };
 
   // Connection churn (a peer whose handshake keeps failing) used to paper
@@ -2418,24 +2167,22 @@
   const SYSTEM_DEDUP_MS = 60000;
   let lastSystemText = null, lastSystemAt = 0, lastSystemEl = null, lastSystemCount = 1;
   const addSystem = (text) => {
-    els.emptyState?.remove();
     const now = Date.now();
     if (text === lastSystemText && lastSystemEl && lastSystemEl.isConnected &&
         now - lastSystemAt < SYSTEM_DEDUP_MS) {
       lastSystemCount += 1;
-      lastSystemEl.textContent = `— ${text} (×${lastSystemCount}) —`;
+      lastSystemEl.textContent = `${text} (${lastSystemCount} times)`;
       lastSystemAt = now;
       return;
     }
     const div = document.createElement('div');
     div.className = 'msg system';
-    div.textContent = `— ${text} —`;
+    div.textContent = text;
     insertMsgByTs(div, now);
     lastSystemText = text; lastSystemAt = now; lastSystemEl = div; lastSystemCount = 1;
   };
 
   const addCallEvent = (text, ended = false) => {
-    els.emptyState?.remove();
     const div = document.createElement('div');
     div.className = `msg call ${ended ? 'ended' : ''}`;
     // `text` routinely embeds a peer-chosen nickname (meshPeerDisplayName),
@@ -2443,51 +2190,38 @@
     // that it is safe markup. Build the icon with innerHTML (static) but
     // set the caption with textContent so nothing can inject nodes.
     div.innerHTML =
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>' +
-      '<span></span>';
-    div.querySelector('span').textContent = `${text} · ${fmtTime(new Date())}`;
+      '<div class="c"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg><span></span></div>';
+    div.querySelector('span').textContent = `${text}, ${fmtTime(new Date())}`;
     insertMsgByTs(div, Date.now());
   };
 
-  const addFileMessage = (kind, name, size, id, senderOverride) => {
-    els.emptyState?.remove();
-    const div = document.createElement('div');
-    div.className = `msg file ${kind}`;
-    div.dataset.fileId = id;
+  const addFileMessage = (kind, name, size, id, senderOverride, tsOverride) => {
     let sender;
     if (senderOverride) sender = senderOverride;
     else if (kind === 'outgoing') sender = myNickname || 'You';
     else sender = peerDisplayName() || 'Peer';
-    div.innerHTML = `
-      <span class="msg-sender" style="padding:6px 12px 0;">${escapeHtml(sender)}</span>
-      <div class="file-card">
-        <div class="file-icon">${escapeHtml(String(name).split('.').pop().slice(0,3).toUpperCase()) || 'FIL'}</div>
-        <div class="file-info">
-          <div class="file-name">${escapeHtml(name)}</div>
-          <div class="file-size">${fmtSize(size)} · <span class="file-pct">0%</span></div>
-          <div class="file-progress"><div class="file-progress-bar"></div></div>
-        </div>
-      </div>
-      <div class="msg-meta" style="padding:0 12px 6px;">${fmtTime(new Date())}</div>
-    `;
-    insertMsgByTs(div, Date.now());
-    // On mobile, if the user is on the Setup drawer when an incoming
-    // file arrives, the chat panel is hidden — flag the settings
-    // button so they notice. Same behaviour as incoming text in
-    // addMessage. Without this the file message lands in the DOM
-    // but stays invisible until the user taps the chat tab.
-    if (kind === 'incoming' && els.mainView?.dataset.view === 'setup') {
-      els.btnSettings?.classList.add('has-alert');
-    }
-    console.log('[upload] rendered', kind, 'file message for', id, name,
-      'mobileView=', els.mainView?.dataset.view,
-      'parentVisible=', els.messages?.offsetHeight > 0);
+    const ts = tsOverride ?? Date.now();
+    const { div, meta } = makeRow(kind, sender, ts, 'file');
+    div.dataset.fileId = id;
+    const card = document.createElement('div');
+    card.className = 'file-card';
+    card.innerHTML = `
+      <div class="file-icon">${escapeHtml(String(name).includes('.') ? String(name).split('.').pop().slice(0, 4).toUpperCase() : 'FILE')}</div>
+      <div class="file-info">
+        <div class="file-name" dir="auto" title="${escapeHtml(name)}">${escapeHtml(name)}</div>
+        <div class="file-size">${fmtSize(size)}<span class="file-pct">, 0%</span></div>
+        <div class="file-progress"><div class="file-progress-bar"></div></div>
+      </div>`;
+    meta.before(card);
+    insertMsgByTs(div, ts);
+    if (kind === 'incoming' && tsOverride === undefined) { stopTyping(sender); flagUnread(); }
+    console.log('[upload] rendered', kind, 'file message for', id, name);
     return div;
   };
   const updateFileProgress = (msgEl, sent, total) => {
     const pct = Math.min(100, Math.floor((sent / total) * 100));
     msgEl.querySelector('.file-progress-bar').style.width = pct + '%';
-    msgEl.querySelector('.file-pct').textContent = pct + '%';
+    msgEl.querySelector('.file-pct').textContent = `, ${pct}%`;
   };
   // Blob URLs live until explicitly revoked. Keeping the href direct means the
   // Android WebView's DownloadListener still sees a blob: URL (its save
@@ -2503,13 +2237,33 @@
     const card = msgEl.querySelector('.file-card');
     msgEl.querySelector('.file-progress')?.remove();
     const pct = msgEl.querySelector('.file-pct');
-    if (pct) pct.textContent = 'Complete';
+    if (pct) pct.textContent = '';
     if (card.querySelector('.file-download')) return; // already finalized
     const url = URL.createObjectURL(blob);
     liveObjectUrls.add(url);
     const a = document.createElement('a');
-    a.href = url; a.download = name; a.className = 'file-download'; a.textContent = 'Download';
+    a.href = url; a.download = name; a.className = 'file-download';
+    a.title = 'Save'; a.setAttribute('aria-label', `Save ${name}`);
+    a.innerHTML = '<svg class="i" aria-hidden="true"><use href="#i-down"/></svg>';
     card.appendChild(a);
+    // Inline previews for raster images only (no SVG or other documents).
+    if (/^image\/(png|jpeg|gif|webp|avif)$/.test(blob.type) && blob.size < 30 * 1024 * 1024) {
+      const btn = document.createElement('button');
+      btn.type = 'button'; btn.className = 'preview'; btn.setAttribute('aria-label', `Open ${name}`);
+      const img = document.createElement('img');
+      img.alt = name; img.decoding = 'async';
+      img.onload = () => { if (stick) scrollToEnd(); };
+      img.onerror = () => btn.remove();
+      img.src = url;
+      btn.append(img);
+      btn.addEventListener('click', () => {
+        const v = $('viewer');
+        v.querySelector('img').src = url; v.querySelector('img').alt = name;
+        $('viewerSave').href = url; $('viewerSave').download = name;
+        v.showModal();
+      });
+      card.before(btn);
+    }
   };
 
   /* ── File transfer ──────────────────────────────────────────
@@ -2594,8 +2348,8 @@
     const open = meshConnectedCount();
     console.log('[upload] mesh path; open peer channels:', open);
     if (open === 0) {
-      addSystem(`Cannot send "${file.name}": no peers connected`);
-      toast('No peer connected — cannot send file', true);
+      addSystem(`Couldn’t send “${file.name}”: nobody else is here`);
+      toast('Nobody is here to receive it yet', true);
       return;
     }
     const id = 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2,6);
@@ -2607,8 +2361,8 @@
     const sent = meshBroadcastString(meta);
     console.log('[upload] file-meta sent to', sent, 'peers');
     if (sent === 0) {
-      addSystem(`Cannot send "${file.name}": no open channels`);
-      toast('No open channels — file send aborted', true);
+      addSystem(`Couldn’t send “${file.name}”: no open connection`);
+      toast('Not connected, so the file wasn’t sent', true);
       return;
     }
     const msgEl = addFileMessage('outgoing', file.name, file.size, id);
@@ -2644,7 +2398,7 @@
     } catch (err) {
       console.error('mesh file send failed', err);
       addSystem(`File transfer failed: ${file.name}`);
-      toast('File send failed — peer disconnected?', true);
+      toast('The file didn’t finish sending', true);
     }
   };
 
@@ -2653,7 +2407,7 @@
     console.log('[upload] legacy 1:1 path; dc state:', dc && dc.readyState);
     if (!dc || dc.readyState !== 'open') {
       addSystem(`Cannot send "${file.name}": channel not open`);
-      toast('Channel not open — cannot send file', true);
+      toast('Not connected, so the file wasn’t sent', true);
       return;
     }
     const id = 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2,6);
@@ -2734,7 +2488,7 @@
     }
     if (inflightIncomingBytes() + size > MAX_INFLIGHT_FILE_BYTES) {
       console.warn('[upload] too many concurrent incoming files — dropping', msg.id);
-      addSystem(`Declined "${String(msg.name).slice(0, 40)}" — too much data in flight`);
+      addSystem(`Declined "${String(msg.name).slice(0, 40)}" , too many files at once`);
       return;
     }
     console.log('[upload] received file-meta', msg.id, msg.name, 'from', fromPeerId);
@@ -2846,11 +2600,31 @@
     if (!els.btnSpeaker) return;
     const show = !!window.CipherNative && inCall;
     els.btnSpeaker.style.display = show ? 'flex' : 'none';
-    els.btnSpeaker.classList.toggle('muted', speakerOn); // green = speaker on
+    els.btnSpeaker.classList.toggle('on', speakerOn); // green = speaker on
     els.btnSpeaker.title = speakerOn ? 'Switch to earpiece' : 'Switch to speaker';
   };
 
+  // Call clock, and who is on the line.
+  let callSince = 0, callClock = null;
+  const syncCallClock = () => {
+    if (!inCall) { clearInterval(callClock); callClock = null; $('callTime').textContent = ''; return; }
+    if (callClock) return;
+    callSince = Date.now();
+    const tick = () => {
+      const s = Math.floor((Date.now() - callSince) / 1000);
+      $('callTime').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    };
+    tick(); callClock = setInterval(tick, 1000);
+  };
+  const setCallIcons = () => {
+    const label = isMuted ? 'Unmute' : 'Mute';
+    els.btnMute.title = label; els.btnMute.setAttribute('aria-label', label);
+    els.btnMute.querySelector('.slash').style.display = isMuted ? '' : 'none';
+    els.btnCall.setAttribute('aria-label', els.btnCall.title);
+  };
+
   const updateCallUI = () => {
+    syncCallClock();
     const dcOpen = dc && dc.readyState === 'open';
     const meshOpen = meshConnectedCount() > 0;
     if (!dcOpen && !meshOpen) {
@@ -2863,22 +2637,22 @@
 
     if (inCall) {
       els.callPill.classList.add('active');
-      els.callLabel.textContent = isMuted ? 'Muted' : 'On Air';
+      els.callLabel.textContent = isMuted ? 'Muted' : 'In call';
       // Swap call → end
       els.btnCall.classList.remove('start');
       els.btnCall.classList.add('end');
       els.btnCall.title = 'End call';
       els.btnMute.disabled = !micStream;  // can't mute if no mic
-      els.btnMute.classList.toggle('muted', isMuted);
+      els.btnMute.classList.toggle('on', isMuted);
     } else {
       els.callPill.classList.remove('active');
       els.callLabel.textContent = 'Idle';
       els.btnCall.classList.remove('end');
       els.btnCall.classList.add('start');
-      els.btnCall.title = micStream ? 'Start voice call' : 'Mic required';
-      els.btnCall.disabled = !micStream;
+      els.btnCall.title = 'Start voice call';
       els.btnMute.disabled = true;
     }
+    setCallIcons();
     syncNativeCallAudio(!!inCall);
     updateSpeakerBtn();
   };
@@ -2933,7 +2707,7 @@
     if (inCall) return;
     // Tell peer we want to call — they must accept
     dc.send(JSON.stringify({ k: 'call-start' }));
-    addCallEvent('Calling peer…');
+    addCallEvent('Calling');
     toast('Calling…');
     // Don't unmute the track until peer accepts.
     // Update UI to "Calling" state via callLabel
@@ -2981,7 +2755,7 @@
   };
 
   const onPeerCallDecline = () => {
-    addCallEvent('Peer declined call', true);
+    addCallEvent('They declined the call', true);
     toast('Call declined');
     els.callPill.classList.remove('active');
     els.callLabel.textContent = 'Idle';
@@ -2995,7 +2769,7 @@
     if (micStream) micStream.getAudioTracks().forEach(t => t.enabled = true);
     // Resume audio context (browsers gate it on user gesture)
     if (audioContext && audioContext.state === 'suspended') audioContext.resume().catch(()=>{});
-    addCallEvent('Voice channel active');
+    addCallEvent('Call started');
     updateCallUI();
     startLevelMeter();
   };
@@ -3021,7 +2795,7 @@
   const onPeerCallEnd = () => {
     if (inCall || els.callLabel.textContent === 'Calling…') {
       endCallLocal();
-      addCallEvent('Peer ended call', true);
+      addCallEvent('They ended the call', true);
     }
   };
 
@@ -3043,7 +2817,15 @@
     toast(isMuted ? 'Muted' : 'Unmuted');
   };
 
-  els.btnCall.addEventListener('click', () => {
+  // Ask for the microphone at the moment it is needed.
+  const ensureMic = async () => {
+    if (micStream || await requestMic()) return true;
+    toast('Allow the microphone to talk on calls', true);
+    return false;
+  };
+  els.btnCall.addEventListener('click', async () => {
+    const hangingUp = inCall || els.callLabel.textContent === 'Calling…';
+    if (!hangingUp && !(await ensureMic())) return;
     if (meshInAnyRoom()) {
       if (inCall) meshCallExit();
       else meshCallEnter();
@@ -3062,7 +2844,10 @@
       toast(speakerOn ? 'Speaker on' : 'Earpiece');
     });
   }
-  els.btnAcceptCall.addEventListener('click', () => {
+  els.btnAcceptCall.addEventListener('click', async () => {
+    if (!(await ensureMic())) return;
+    // The invite may have been withdrawn while the prompt was open.
+    if (!els.callBanner.classList.contains('show')) return;
     if (meshInAnyRoom()) {
       els.callBanner.classList.remove('show');
       pendingCallInviter = null;
@@ -3088,13 +2873,18 @@
     els.textInput.disabled = false; els.btnSend.disabled = false;
     els.btnAttach.classList.remove('is-disabled');
     els.fileInput.disabled = false;
-    els.textInput.placeholder = 'Type a message…'; els.textInput.focus();
+    els.textInput.placeholder = 'Message';
+    // Don't pop a phone keyboard or steal focus from another field.
+    if (!narrowMq.matches && document.activeElement === document.body) els.textInput.focus();
   };
   const disableComposer = () => {
-    els.textInput.disabled = true; els.btnSend.disabled = true;
+    // Alone in a room you can still write: messages are stored, and the
+    // sync handshake delivers them to whoever joins. Files can't wait.
+    const canQueue = !!roomDesired && !!roomIdHex && !!gossipSeen;
+    els.textInput.disabled = els.btnSend.disabled = !canQueue;
     els.btnAttach.classList.add('is-disabled');
     els.fileInput.disabled = true;
-    els.textInput.placeholder = 'Channel offline — complete handshake to begin…';
+    els.textInput.placeholder = canQueue ? 'Message' : 'Not connected';
   };
 
   /* ── ICE-gathering helper ─────────────────────────────────── */
@@ -3129,8 +2919,8 @@
       if (micPermission === 'unknown') await requestMic();
 
       els.btnGenOffer.disabled = true;
-      els.btnGenOffer.textContent = 'Gathering…';
-      setStatus('connecting', 'Preparing offer…');
+      els.btnGenOffer.textContent = 'Creating…';
+      setStatus('connecting', 'Creating your code…');
 
       pc = buildPC();
       dc = pc.createDataChannel('cipher', { ordered: true });
@@ -3146,19 +2936,19 @@
       els.offerOut.value = signedCode;
       els.btnCopyOffer.disabled = false;
       els.btnShareOffer.disabled = false;
-      els.btnGenOffer.textContent = 'Regenerate Offer';
+      els.btnGenOffer.textContent = 'Create a new code';
       els.btnGenOffer.disabled = false;
       setStep('step-h1', 'done');
       setStep('step-h2', 'active');
-      setStatus('connecting', 'Awaiting answer…');
+      setStatus('connecting', 'Waiting for their reply…');
       // Start listening for an answer that may arrive via a new
       // tab opened by clicking the peer's answer-link.
       startAnswerChannel();
     } catch (err) {
       console.error(err);
-      toast('Failed to generate offer', true);
+      toast('Couldn’t create a code', true);
       els.btnGenOffer.disabled = false;
-      els.btnGenOffer.textContent = 'Generate Offer';
+      els.btnGenOffer.textContent = 'Create code';
     }
   });
 
@@ -3173,7 +2963,7 @@
       if (isTrusted) {
         // Auto-accept silently for trusted peers
         const trusted = trustedPeers.get(peerFp);
-        toast(`Trusted peer — auto-connecting to ${trusted.nickname || peerFp.slice(0,11)}`);
+        toast(`Connecting to ${trusted.nickname || peerFp.slice(0,11)}`);
         setTimeout(() => els.btnAcceptAnswer.click(), 300);
       }
     } catch {
@@ -3183,7 +2973,7 @@
   els.btnAcceptAnswer.addEventListener('click', async () => {
     try {
       els.btnAcceptAnswer.disabled = true;
-      els.btnAcceptAnswer.textContent = 'Verifying…';
+      els.btnAcceptAnswer.textContent = 'Checking…';
       // Verify and unwrap signed handshake
       const { sdpCode, peerFp, peerNick, isTrusted } = await verifySignedHandshake(els.answerIn.value);
       peerIdentityFp = peerFp;
@@ -3191,17 +2981,17 @@
       const desc = await decodeSDP(sdpCode);
       await pc.setRemoteDescription(desc);
       setStep('step-h2', 'done');
-      els.btnAcceptAnswer.textContent = isTrusted ? 'Trusted Peer · Connecting' : 'Connecting…';
+      els.btnAcceptAnswer.textContent = 'Connecting…';
       if (!isTrusted) {
         setTimeout(() => {
-          toast('New peer — verify fingerprint via the Identity card', false);
+          toast('New person. Verify them from the header.', false);
         }, 1500);
       }
     } catch (err) {
       console.error(err);
-      toast('Invalid, corrupt, or unsigned answer code', true);
+      toast('That reply code isn’t valid', true);
       els.btnAcceptAnswer.disabled = false;
-      els.btnAcceptAnswer.textContent = 'Accept Answer';
+      els.btnAcceptAnswer.textContent = 'Connect';
     }
   });
 
@@ -3214,7 +3004,7 @@
       const { peerFp, isTrusted } = await verifySignedHandshake(val);
       if (isTrusted) {
         const trusted = trustedPeers.get(peerFp);
-        toast(`Trusted peer — auto-answering ${trusted.nickname || peerFp.slice(0,11)}`);
+        toast(`Replying to ${trusted.nickname || peerFp.slice(0,11)}`);
         setTimeout(() => els.btnGenAnswer.click(), 300);
       }
     } catch {
@@ -3226,8 +3016,8 @@
       if (micPermission === 'unknown') await requestMic();
 
       els.btnGenAnswer.disabled = true;
-      els.btnGenAnswer.textContent = 'Verifying…';
-      setStatus('connecting', 'Building answer…');
+      els.btnGenAnswer.textContent = 'Checking…';
+      setStatus('connecting', 'Creating your reply…');
 
       // Verify and unwrap host's signed offer
       const { sdpCode, peerFp, peerNick, isTrusted } = await verifySignedHandshake(els.offerIn.value);
@@ -3247,29 +3037,29 @@
       els.answerOut.value = signedCode;
       els.btnCopyAnswer.disabled = false;
       els.btnShareAnswer.disabled = false;
-      els.btnGenAnswer.textContent = 'Regenerate';
+      els.btnGenAnswer.textContent = 'Create a new reply';
       setStep('step-j1', 'done');
       setStep('step-j2', 'active');
-      setStatus('connecting', isTrusted ? 'Awaiting trusted host…' : 'Awaiting host…');
+      setStatus('connecting', 'Waiting for them to open your reply…');
 
       // Auto-copy answer to clipboard if peer is trusted (seamless flow)
       if (isTrusted) {
         try {
           await navigator.clipboard.writeText(signedCode);
-          toast('Answer copied — paste back to peer');
+          toast('Reply copied. Send it back to them.');
         } catch {
-          toast('Answer ready — click Copy then paste back to peer');
+          toast('Reply ready. Copy it and send it back.');
         }
       }
 
       if (!isTrusted) {
-        toast('New peer — verify fingerprint via the Identity card', false);
+        toast('New person. Verify them from the header.', false);
       }
     } catch (err) {
       console.error(err);
-      toast('Invalid, corrupt, or unsigned offer code', true);
+      toast('That code isn’t valid', true);
       els.btnGenAnswer.disabled = false;
-      els.btnGenAnswer.textContent = 'Generate Answer';
+      els.btnGenAnswer.textContent = 'Create reply';
     }
   });
 
@@ -3302,6 +3092,8 @@
     if (!els.roomStatus) return;
     els.roomStatus.textContent = text || '';
     els.roomStatus.className = 'room-status' + (cls ? ' ' + cls : '');
+    // Once in the room the join form is hidden, so errors surface in the header.
+    if (cls === 'error' && document.body.dataset.stage === 'room') setStatus('failed', text);
   };
 
   const b64enc = (bytes) => {
@@ -3719,24 +3511,21 @@
   const refreshRoomStatus = () => {
     if (!roomWS || roomWS.readyState !== 1) return;
     const n = meshConnectedCount();
-    if (n === 0) setRoomStatus('Waiting for peers…', '');
-    else setRoomStatus(`${n} peer${n > 1 ? 's' : ''} connected`, 'active');
+    if (n === 0) setRoomStatus('Waiting for others', '');
+    else setRoomStatus(`${n} connected`, 'active');
   };
   const meshPeerDisplayName = (entry) => {
     if (!entry) return 'peer';
+    // The name I saved for a verified key wins: nicknames are self-chosen,
+    // so anyone could call themselves by a friend's name.
+    const t = entry.identityFp && trustedPeers.get(entry.identityFp);
+    if (t?.nickname) return t.nickname;
     if (entry.nickname) return entry.nickname;
     if (entry.identityFp) {
-      const t = trustedPeers.get(entry.identityFp);
-      if (t?.nickname) return t.nickname;
       return entry.identityFp.slice(0, 11);
     }
     return 'peer';
   };
-  const firstOpenMeshPeer = () => {
-    for (const [, e] of meshPeers) if (e.dc && e.dc.readyState === 'open') return e;
-    return null;
-  };
-
   const updateMeshHeaderPill = () => {
     const n = meshConnectedCount();
     if (n === 0) {
@@ -3745,90 +3534,81 @@
     }
     els.peerPill.classList.add('connected');
     els.peerPill.classList.remove('trusted');
+    headerVerify = null;
+    const open = [...meshPeers.values()].filter(e => e.dc && e.dc.readyState === 'open');
+    const names = open.map(meshPeerDisplayName);
     if (n === 1) {
-      const e = firstOpenMeshPeer();
-      els.peerName.textContent = meshPeerDisplayName(e);
-      els.peerAvatar.textContent = (meshPeerDisplayName(e)[0] || '?').toUpperCase();
-      els.peerTrust.textContent = 'peer';
+      const fp = open[0].identityFp;
+      const trusted = !!fp && trustedPeers.has(fp);
+      els.peerPill.classList.toggle('trusted', trusted);
+      els.peerName.textContent = names[0];
+      paintAvatar(els.peerAvatar, names[0]);
+      els.peerTrust.textContent = !fp ? '' : trusted ? 'Verified' : 'Verify';
+      headerVerify = { fp, nick: open[0].nickname };
     } else {
-      els.peerName.textContent = `Group · ${n}`;
+      els.peerName.textContent = names.length === 2 ? names.join(' and ') : `${names[0]}, ${names[1]} and ${names.length - 2} more`;
+      paintAvatar(els.peerAvatar, 'group');
       els.peerAvatar.textContent = String(n);
-      els.peerTrust.textContent = 'group';
+      els.peerTrust.textContent = '';
     }
   };
   const updateMeshStatus = () => {
     const n = meshConnectedCount();
-    if (meshPeers.size === 0) { renderMemberBar(); return; }
-    if (n === 0)      setStatus('connecting', 'Connecting to peers…');
-    else if (n === 1) setStatus('connected',  'Channel secure · 1 peer');
-    else              setStatus('connected', `Channel secure · ${n} peers`);
+    if (meshPeers.size === 0) {
+      if (roomWS && roomWS.readyState === 1) setStatus('connecting', 'Waiting for others');
+      renderMemberBar();
+      return;
+    }
+    if (n === 0)      setStatus('connecting', 'Connecting…');
+    else if (n === 1) setStatus('connected',  'Encrypted, direct');
+    else              setStatus('connected', `Encrypted, ${n + 1} people here`);
     updateMeshHeaderPill();
     updateCallUI();
     renderMemberBar();
   };
 
-  const MIC_ICON = '<svg class="mic-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>';
-
-  const makeMemberChip = ({ avatar, name, online, inCall: isInCall, muted, self }) => {
-    const el = document.createElement('span');
-    el.className = 'member-chip';
-    if (online) el.classList.add('online');
-    if (isInCall) el.classList.add('in-call');
-    if (muted) el.classList.add('muted');
-    if (self) el.classList.add('self');
-    const labelName = self ? `You${name && name !== 'You' ? ` · ${name}` : ''}` : name;
-    el.innerHTML =
-      `<span class="avatar">${escapeHtml((avatar || '?').toString())}</span>` +
-      `<span class="name">${escapeHtml(labelName)}</span>` +
-      (isInCall ? MIC_ICON : '');
+  const makeMemberRow = ({ name, self, inCall: onCall, muted, fp, nick }) => {
+    const el = document.createElement('div');
+    el.className = 'person' + (onCall ? ' in-call' : '');
+    const verified = !!fp && trustedPeers.has(fp);
+    const n = document.createElement('span'); n.className = 'n';
+    const b = document.createElement('b'); b.dir = 'auto'; b.textContent = name;
+    const s = document.createElement('small');
+    s.textContent = [self ? 'You' : verified ? 'Verified' : 'Not verified',
+      onCall ? (muted ? 'in call, muted' : 'in call') : ''].filter(Boolean).join(', ');
+    if (verified) s.classList.add('ok');
+    n.append(b, s); el.append(makeAvatar(name), n);
+    if (!self && fp) {
+      const v = document.createElement('button');
+      v.type = 'button'; v.className = 'btn';
+      v.textContent = verified ? 'View code' : 'Verify';
+      v.addEventListener('click', () => openVerify(fp, nick));
+      el.append(v);
+    }
     return el;
   };
 
   const renderMemberBar = () => {
     const bar = els.memberBar;
-    if (!bar) return;
     const legacyConnected = dc && dc.readyState === 'open';
     const meshConnected = meshConnectedCount() > 0;
-    if (!legacyConnected && !meshConnected) {
-      bar.classList.remove('show');
-      bar.innerHTML = '';
-      return;
-    }
-    bar.classList.add('show');
-    bar.innerHTML = '';
-
-    const selfName = myNickname || 'You';
-    bar.appendChild(makeMemberChip({
-      avatar: (selfName[0] || 'Y').toUpperCase(),
-      name: selfName,
-      online: true,
-      inCall: !!inCall,
-      muted: !!isMuted,
-      self: true,
-    }));
-
+    document.body.dataset.peers = (legacyConnected || meshConnected) ? 'yes' : 'no';
+    bar.textContent = '';
+    bar.appendChild(makeMemberRow({ name: myNickname || 'You', self: true, inCall: !!inCall, muted: !!isMuted }));
+    const onCall = [];
     if (meshConnected) {
       for (const [, e] of meshPeers) {
         if (!e.dc || e.dc.readyState !== 'open') continue;
         const name = meshPeerDisplayName(e);
-        bar.appendChild(makeMemberChip({
-          avatar: (name[0] || '?').toUpperCase(),
-          name,
-          online: true,
-          inCall: !!e.inCall,
-          muted: false,
-        }));
+        if (e.inCall) onCall.push(name);
+        bar.appendChild(makeMemberRow({ name, inCall: !!e.inCall, fp: e.identityFp, nick: e.nickname }));
       }
     } else if (legacyConnected && peerIdentityFp) {
       const name = peerDisplayName() || 'Peer';
-      bar.appendChild(makeMemberChip({
-        avatar: peerInitial() || (name[0] || '?').toUpperCase(),
-        name,
-        online: true,
-        inCall: !!inCall,
-        muted: false,
-      }));
+      if (inCall) onCall.push(name);
+      bar.appendChild(makeMemberRow({ name, inCall: !!inCall, fp: peerIdentityFp, nick: peerSelfNickname }));
     }
+    $('callPeople').textContent = onCall.length ? `with ${onCall.join(', ')}` : inCall ? 'Waiting for others to join' : '';
   };
 
   const meshAddEntry = (peerId, outgoing) => {
@@ -3901,10 +3681,10 @@
     if (audioContext && audioContext.state === 'suspended') audioContext.resume().catch(()=>{});
     if (sendInvite) {
       meshBroadcastString(JSON.stringify({ k: 'call-invite' }));
-      addCallEvent(`Inviting ${meshConnectedCount()} peer${meshConnectedCount() > 1 ? 's' : ''} to voice`);
+      addCallEvent('You started a call');
     } else {
       meshBroadcastString(JSON.stringify({ k: 'call-accept' }));
-      addCallEvent('Joined voice call');
+      addCallEvent('You joined the call');
     }
     updateCallUI();
     renderMemberBar();
@@ -3942,12 +3722,9 @@
     pendingCallInviter = entry;
     const inviter = meshPeerDisplayName(entry);
     const sub = els.callBanner.querySelector('.text small');
-    if (sub) sub.textContent = `${inviter} is inviting you to voice`;
+    if (sub) sub.textContent = `${inviter} is calling`;
     els.callBanner.classList.add('show');
-    // Extra visibility so the invite is never missed: toast, tab alert,
-    // and auto-switch the mobile view to Chat where the banner is visible.
-    toast(`${inviter} is calling — Accept or Decline above`);
-    if (els.btnSettings) els.btnSettings.classList.add('has-alert');
+    flagUnread();
     notifyNativeCall(inviter);
     setMobileView('chat');
     try {
@@ -3964,7 +3741,7 @@
     renderMemberBar();
   };
   const meshOnCallDecline = (entry) => {
-    addCallEvent(`${meshPeerDisplayName(entry)} declined`, true);
+    addCallEvent(`${meshPeerDisplayName(entry)} declined the call`, true);
   };
   const meshOnCallEnd = (entry) => {
     entry.inCall = false;
@@ -4025,7 +3802,7 @@
             entry.pendingIceRestart = true;
             return;
           }
-          addSystem(`${meshPeerDisplayName(entry)} unreachable — dropping`);
+          addSystem(`${meshPeerDisplayName(entry)} lost connection`);
           meshRemoveEntry(entry.peerId);
           updateNicknameLockUI();
         }, MESH_DISCONNECT_GRACE_MS);
@@ -4107,9 +3884,9 @@
           meshRemoveEntry(pid);
         }
       }
-      els.emptyState?.remove();
       enableComposer();
-      setMobileView('chat');
+      // Anything written while alone goes out in the sync that follows.
+      for (const q of els.messages.querySelectorAll('.queued')) q.classList.remove('queued');
       // Only announce a genuinely new participant, not a peer that just
       // re-established its link after a network blip.
       if (!entry.announced) {
@@ -4185,7 +3962,8 @@
       const signed = await buildSignedHandshake(sdpCode);
       await roomSignal(entry.peerId, { kind: 'offer', data: signed });
       entry.pendingIceRestart = false;
-      addSystem(`Reconnecting to ${meshPeerDisplayName(entry)}…`);
+      // Also runs when a microphone is added to a healthy link; that isn't news.
+      if (entry.pc.connectionState !== 'connected') addSystem(`Reconnecting to ${meshPeerDisplayName(entry)}…`);
       return true;
     } catch (e) { console.warn('meshIceRestart failed', e); return false; }
   };
@@ -4432,9 +4210,6 @@
         gid: env.gid, sfp: env.sfp, seq: env.seq, ts: env.ts,
         env: JSON.stringify(env),
       });
-      if (kind === 'incoming' && els.mainView?.dataset.view === 'setup') {
-        els.btnSettings?.classList.add('has-alert');
-      }
     }
     gossipForward(env, fromPeerId);
   };
@@ -4615,9 +4390,6 @@
           // Old-format message from a pre-gossip client — display only,
           // don't persist with gid (no signature, can't be forwarded).
           addMessage('incoming', msg.b, displayName);
-          if (els.mainView?.dataset.view === 'setup') {
-            els.btnSettings?.classList.add('has-alert');
-          }
           break;
         case 'file-meta':
           onFileMeta(msg, displayName, entry.peerId);
@@ -4629,6 +4401,7 @@
         case 'call-accept':  meshOnCallAccept(entry); break;
         case 'call-decline': meshOnCallDecline(entry); break;
         case 'call-end':     meshOnCallEnd(entry); break;
+        case 'typing':       showTyping(displayName); break;
         case 'ping':
           break;
       }
@@ -4708,11 +4481,14 @@
     stopMeshHeartbeat();
     if (els.btnJoinRoom) {
       els.btnJoinRoom.disabled = false;
-      els.btnJoinRoom.textContent = 'Join Room';
+      els.btnJoinRoom.textContent = 'Join room';
     }
     if (els.btnLeaveRoom) els.btnLeaveRoom.disabled = true;
     if (els.roomPasscode) els.roomPasscode.disabled = false;
     if (reason) setRoomStatus(reason);
+    disableComposer();
+    setStatus('disconnected', 'Not connected');
+    setStage('home');
     updateNicknameLockUI();
   };
 
@@ -4721,7 +4497,7 @@
     if (roomReconnectTimer) return;
     const delay = Math.min(30000, 1000 * Math.pow(2, roomReconnectAttempt));
     roomReconnectAttempt += 1;
-    setRoomStatus(`Disconnected — reconnecting in ${Math.round(delay/1000)}s…`, 'active');
+    setRoomStatus(`Connection lost, trying again in ${Math.round(delay/1000)} s`, 'active');
     setStatus('connecting', 'Reconnecting…');
     roomReconnectTimer = setTimeout(async () => {
       roomReconnectTimer = null;
@@ -4816,8 +4592,8 @@
     loadAndRenderHistory(cid);
 
     const wsUrl = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws';
-    setRoomStatus('Connecting to relay…', 'active');
-    setStatus('connecting', 'Connecting to relay…');
+    setRoomStatus('Connecting…', 'active');
+    if (meshConnectedCount() === 0) setStatus('connecting', 'Connecting…');
 
     await new Promise((resolve, reject) => {
       let settled = false;
@@ -4859,10 +4635,10 @@
             // Unexpected disconnect — keep "In Room" UI and retry.
             scheduleRoomReconnect();
           } else {
-            setRoomStatus('Disconnected from relay');
+            setRoomStatus('Disconnected');
             if (els.btnJoinRoom) {
               els.btnJoinRoom.disabled = false;
-              els.btnJoinRoom.textContent = 'Join Room';
+              els.btnJoinRoom.textContent = 'Join room';
             }
             if (els.btnLeaveRoom) els.btnLeaveRoom.disabled = true;
             if (els.roomPasscode) els.roomPasscode.disabled = false;
@@ -4881,11 +4657,11 @@
           const existing = Array.isArray(msg.peers) ? msg.peers : [];
           roomRoster = new Set(existing);
           if (existing.length === 0 && meshConnectedCount() === 0) {
-            setRoomStatus('Room ready — waiting for peers', 'active');
-            setStatus('connecting', 'Waiting for peers…');
-            toast('Room ready — share the passcode with your peers');
+            setRoomStatus('Waiting for others', 'active');
+            setStatus('connecting', 'Waiting for others');
           } else {
-            setStatus('connecting', 'Building mesh…');
+            updateMeshStatus();
+            if (meshConnectedCount() === 0) setStatus('connecting', 'Connecting to people here…');
             meshEnsureDegree();
           }
           // Run the heartbeat from the moment we're in the room, not just
@@ -4898,7 +4674,7 @@
           // They will initiate to us; we wait for their offer. Status is
           // refreshed by updateMeshStatus once a channel actually opens,
           // so this transient line no longer sticks forever.
-          if (meshConnectedCount() === 0) setRoomStatus('New peer joining…', 'active');
+          if (meshConnectedCount() === 0) setRoomStatus('Someone is joining…', 'active');
         } else if (msg.type === 'peer-left') {
           if (typeof msg.peerId !== 'string') return;
           roomRoster.delete(msg.peerId);
@@ -4934,8 +4710,8 @@
             payload = await roomDecrypt(msg.payload);
           } catch (e) {
             console.error('signal decrypt failed', e);
-            toast('Signal failed — wrong passcode?', true);
-            setRoomStatus('Signal rejected — wrong passcode?', 'error');
+            toast('Couldn’t read a message from someone joining. Is their passcode the same?', true);
+            setRoomStatus('Passcodes may not match', 'error');
             return;
           }
           try {
@@ -4945,23 +4721,28 @@
             console.warn('signal handling failed (will retry)', e);
           }
         } else if (msg.type === 'error') {
-          toast('Relay: ' + msg.error, true);
-          setRoomStatus('Relay: ' + msg.error, 'error');
+          const why = { 'room full': 'That room is full', 'server at capacity': 'The server is full right now, try again soon',
+            'invalid room id': 'That passcode can’t be used' }[msg.error];
+          if (why) { roomLeave(); setRoomStatus(why, 'error'); }
+          else setRoomStatus('Server: ' + msg.error, 'error');
+          toast(why || 'Server: ' + msg.error, true);
         }
       };
     });
   };
 
   if (els.btnJoinRoom) {
-    els.btnJoinRoom.addEventListener('click', async () => {
+    $('joinForm').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
       const code = (els.roomPasscode.value || '').trim();
       if (code.length < 6) {
-        toast('Passcode must be at least 6 characters', true);
-        setRoomStatus('Passcode too short', 'error');
+        setRoomStatus('Use at least 6 characters, or create one', 'error');
+        els.roomPasscode.focus();
         return;
       }
       els.btnJoinRoom.disabled = true;
       els.btnJoinRoom.textContent = 'Connecting…';
+      if (els.nickInput.value.trim() !== myNickname) await saveMyNickname(els.nickInput.value);
       els.roomPasscode.disabled = true;
       // Mark this passcode as "we want to be here". An unexpected
       // ws close while this is set will trigger an automatic
@@ -4970,14 +4751,14 @@
       roomReconnectAttempt = 0;
       try {
         await roomJoin(code);
-        els.btnJoinRoom.textContent = 'In Room';
-        els.btnLeaveRoom.disabled = false;
+        turnDial(code);
+        setStage('room');
+        if (meshConnectedCount() === 0) disableComposer(); // leaves text on, files off
       } catch (e) {
         console.error(e);
-        toast('Could not join room', true);
-        setRoomStatus('Could not reach relay', 'error');
+        setRoomStatus('Couldn’t reach the server. Check your connection and try again.', 'error');
         els.btnJoinRoom.disabled = false;
-        els.btnJoinRoom.textContent = 'Join Room';
+        els.btnJoinRoom.textContent = 'Join room';
         els.roomPasscode.disabled = false;
         roomDesired = null;
       }
@@ -4985,19 +4766,10 @@
   }
   if (els.btnLeaveRoom) {
     els.btnLeaveRoom.addEventListener('click', () => {
-      roomLeave('Left room');
-      toast('Left room');
+      if (roomDesired || roomWS) roomLeave('You left the room');
+      else els.btnReset.click(); // direct 1:1 connection
     });
   }
-  if (els.roomPasscode) {
-    els.roomPasscode.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Enter' && !els.btnJoinRoom.disabled) {
-        ev.preventDefault();
-        els.btnJoinRoom.click();
-      }
-    });
-  }
-
   /* ── Copy ─────────────────────────────────────────────────── */
   const copy = async (text, label) => {
     try { await navigator.clipboard.writeText(text); toast(`${label} copied`); }
@@ -5008,8 +4780,8 @@
       toast(`${label} copied`);
     }
   };
-  els.btnCopyOffer.addEventListener('click',  () => copy(els.offerOut.value,  'Offer'));
-  els.btnCopyAnswer.addEventListener('click', () => copy(els.answerOut.value, 'Answer'));
+  els.btnCopyOffer.addEventListener('click',  () => copy(els.offerOut.value,  'Code'));
+  els.btnCopyAnswer.addEventListener('click', () => copy(els.answerOut.value, 'Reply'));
 
   /* ── Share Link ───────────────────────────────────────────────
      Build a self-contained URL carrying the handshake in the URL
@@ -5021,11 +4793,11 @@
   };
   els.btnShareOffer.addEventListener('click', () => {
     if (!els.offerOut.value) return;
-    copy(buildShareUrl('o', els.offerOut.value), 'Offer link');
+    copy(buildShareUrl('o', els.offerOut.value), 'Link');
   });
   els.btnShareAnswer.addEventListener('click', () => {
     if (!els.answerOut.value) return;
-    copy(buildShareUrl('a', els.answerOut.value), 'Answer link');
+    copy(buildShareUrl('a', els.answerOut.value), 'Reply link');
   });
 
   /* ── Accept URL pasted into the answer/offer textareas ─────────
@@ -5062,7 +4834,7 @@
         } catch {}
         els.answerIn.value = ev.data.code;
         els.answerIn.dispatchEvent(new Event('input'));
-        toast('Answer received from shared link');
+        toast('Reply received');
         setTimeout(() => { if (!els.btnAcceptAnswer.disabled) els.btnAcceptAnswer.click(); }, 150);
       };
     } catch {}
@@ -5075,28 +4847,12 @@
      original tab. Shows a friendly "delivered / close tab" overlay. */
   const relayAnswerToHostTab = (code) => {
     const showOverlay = (title, body, ok) => {
-      const ov = document.createElement('div');
-      ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.82);z-index:9999;display:flex;align-items:center;justify-content:center;padding:24px;backdrop-filter:blur(6px);';
-      const box = document.createElement('div');
-      box.style.cssText = 'max-width:420px;width:100%;background:var(--bg-2,#111);border:1px solid var(--line-1,#333);border-radius:12px;padding:28px;color:var(--text,#eee);font-family:inherit;text-align:center;';
-      box.innerHTML = `
-        <div style="font-size:40px;margin-bottom:12px;">${ok ? '✓' : '!'}</div>
-        <h2 style="margin:0 0 10px;font-size:18px;">${title}</h2>
-        <p style="margin:0 0 18px;font-size:14px;opacity:0.8;line-height:1.5;">${body}</p>
-        <div style="display:flex;gap:8px;justify-content:center;">
-          <button class="btn" id="_relayCopy">Copy Answer Code</button>
-          <button class="btn btn-primary" id="_relayClose">Close</button>
-        </div>
-      `;
-      ov.appendChild(box);
-      document.body.appendChild(ov);
-      box.querySelector('#_relayCopy').onclick = () => copy(code, 'Answer code');
-      box.querySelector('#_relayClose').onclick = () => { try { window.close(); } catch {} ov.remove(); };
+      ask(title, body, 'Copy reply code', ok ? 'Done' : 'Close').then(yes => { if (yes) copy(code, 'Reply code'); });
     };
 
     if (typeof BroadcastChannel !== 'function') {
-      showOverlay('Cross-tab relay unavailable',
-        'Your browser does not support BroadcastChannel. Copy the answer code below and paste it into the host\'s original tab.',
+      showOverlay('Paste the reply yourself',
+        'Copy the reply code and paste it into the tab where you created the first code.',
         false);
       return;
     }
@@ -5104,15 +4860,15 @@
     let delivered = false;
     let ch;
     try { ch = new BroadcastChannel(HANDSHAKE_CHANNEL); } catch {
-      showOverlay('Relay failed', 'Copy the answer code and paste it manually into the host tab.', false);
+      showOverlay('Paste the reply yourself', 'Copy the reply code and paste it into the tab where you created the first code.', false);
       return;
     }
     ch.onmessage = (ev) => {
       if (ev.data && ev.data.type === 'ack') {
         delivered = true;
         try { ch.close(); } catch {}
-        showOverlay('Answer delivered',
-          'The host\'s original tab received your answer. The chat should now be connecting there. You can close this tab.',
+        showOverlay('Reply delivered',
+          'Your other tab is connecting now. You can close this one.',
           true);
       }
     };
@@ -5122,8 +4878,8 @@
     setTimeout(() => {
       if (delivered) return;
       try { ch.close(); } catch {}
-      showOverlay('Host tab not found',
-        'No open tab with a pending offer was detected. Copy the answer code below and paste it into the host\'s original tab.',
+      showOverlay('Couldn’t find your other tab',
+        'Copy the reply code and paste it into the tab where you created the first code.',
         false);
     }, 1500);
   };
@@ -5146,6 +4902,22 @@
      If the URL hash contains a handshake (opened via a shared
      link), auto-fill the correct field and trigger the flow. ────── */
   const applyHashHandshake = () => {
+    const invite = location.hash.match(/^#r=(.+)$/);
+    if (invite) {
+      history.replaceState(null, '', location.pathname + location.search);
+      let code = '';
+      try { code = decodeURIComponent(invite[1]).trim(); } catch {}
+      if (!code) return false;
+      if (document.body.dataset.stage === 'room') {
+        if (code !== roomDesired) toast('Leave this room first, then open the invite again', true);
+        return true;
+      }
+      els.roomPasscode.value = code;
+      turnDial(code);
+      setRoomStatus('Invite opened. Check your name, then join.', 'active');
+      (els.nickInput.value ? els.btnJoinRoom : els.nickInput).focus();
+      return true;
+    }
     const parsed = parseHandshakeString(location.hash);
     if (!parsed) return false;
     const { kind, code } = parsed;
@@ -5155,7 +4927,8 @@
       setRole('joiner');
       els.offerIn.value = code;
       els.offerIn.dispatchEvent(new Event('input'));
-      toast('Offer loaded from link — generating answer…');
+      els.manualHandshake.open = true;
+      toast('Code loaded from the link');
       setTimeout(() => { if (!els.btnGenAnswer.disabled) els.btnGenAnswer.click(); }, 200);
     } else {
       // Answer link. If this tab is the host (pc alive), apply directly.
@@ -5164,7 +4937,7 @@
       if (pc) {
         els.answerIn.value = code;
         els.answerIn.dispatchEvent(new Event('input'));
-        toast('Answer loaded from link');
+        toast('Reply loaded from the link');
       } else {
         relayAnswerToHostTab(code);
       }
@@ -5192,9 +4965,9 @@
     ['offerOut','offerIn','answerOut','answerIn'].forEach(id => els[id].value = '');
     [els.btnCopyOffer, els.btnCopyAnswer, els.btnShareOffer, els.btnShareAnswer, els.btnAcceptAnswer, els.btnGenAnswer].forEach(b => b.disabled = true);
     els.btnGenOffer.disabled = false;
-    els.btnGenOffer.textContent = 'Generate Offer';
-    els.btnGenAnswer.textContent = 'Generate Answer';
-    els.btnAcceptAnswer.textContent = 'Accept Answer';
+    els.btnGenOffer.textContent = 'Create code';
+    els.btnGenAnswer.textContent = 'Create reply';
+    els.btnAcceptAnswer.textContent = 'Connect';
 
     setStep('step-h1','active'); setStep('step-h2','inactive');
     setStep('step-j1','active'); setStep('step-j2','inactive');
@@ -5205,34 +4978,31 @@
     // otherwise rejoining the same room short-circuits the history
     // reload and the chat stays blank despite IndexedDB having it.
     historyLoadedFor = null;
-    const empty = document.createElement('div');
-    empty.className = 'empty-state'; empty.id = 'emptyState';
-    empty.innerHTML = `
-      <div class="glyph">∞</div>
-      <h2>Awaiting Channel</h2>
-      <p>Complete the handshake on the left to establish a direct, encrypted connection between you and your peer.</p>
-      <div class="security-note">
-        <strong>END-TO-END ENCRYPTED</strong><br>
-        Text, files, and voice are secured by WebRTC's mandatory DTLS-SRTP layer. Nothing passes through any server. The data flows directly between the two devices.
-      </div>`;
-    els.messages.appendChild(empty);
-    els.emptyState = empty;
-
     disableComposer();
     els.callPill.style.display = 'none';
     els.callBanner.classList.remove('show');
-    setStatus('disconnected', 'Disconnected');
-    toast('Session reset');
+    setStatus('disconnected', 'Not connected');
+    setStage('home');
   });
 
   /* ── Send text ────────────────────────────────────────────── */
+  const fitComposer = () => {
+    const t = els.textInput;
+    t.style.height = '44px';
+    t.style.height = Math.min(t.scrollHeight, 168) + 'px';
+  };
+  els.textInput.addEventListener('input', () => { fitComposer(); if (els.textInput.value.trim()) sendTyping(); });
   const sendText = async () => {
     const text = els.textInput.value.trim();
     if (!text) return;
-    if (meshInAnyRoom()) {
+    // Clear first: building the signed message is async, and anything typed
+    // meanwhile must not be wiped.
+    const giveBack = () => { els.textInput.value = text + els.textInput.value; fitComposer(); };
+    els.textInput.value = ''; fitComposer(); typingSentAt = 0;
+    if (meshInAnyRoom() || (roomDesired && gossipSeen)) {
       let env;
       try { env = await gossipBuild('txt', text); }
-      catch (e) { console.warn('gossip build failed', e); toast('Send failed', true); return; }
+      catch (e) { console.warn('gossip build failed', e); toast('Couldn’t send that, try again', true); giveBack(); return; }
       const payload = JSON.stringify(env);
       const n = meshBroadcastString(payload);
       // Store and display even when nothing was sent. The seq is already
@@ -5240,20 +5010,20 @@
       // dropping the message here would leave peers requesting a gap we
       // can never fill. Keeping it means it syncs on the next connection.
       gossipSeen.add(env.gid); // we already have it, don't accept echoes
-      addMessage('outgoing', text, undefined, {
+      const row = addMessage('outgoing', text, undefined, {
         gid: env.gid, sfp: env.sfp, seq: env.seq, ts: env.ts, env: payload,
       });
-      if (n === 0) toast('No peers connected — will send when a peer joins', true);
+      if (n === 0) row.classList.add('queued');
     } else {
-      if (!dc || dc.readyState !== 'open') return;
+      if (!dc || dc.readyState !== 'open') { giveBack(); return; }
       dc.send(JSON.stringify({ k: 'txt', b: text }));
       addMessage('outgoing', text);
     }
-    els.textInput.value = '';
   };
+  els.btnSend.addEventListener('mousedown', e => e.preventDefault()); // keep the phone keyboard up
   els.btnSend.addEventListener('click', sendText);
   els.textInput.addEventListener('keydown', e => {
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendText(); }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendText(); }
   });
 
   /* ── Send file ────────────────────────────────────────────── */
@@ -5267,59 +5037,76 @@
       'fileInput.disabled=', els.fileInput.disabled,
       'target=', e.target.tagName);
   });
-  els.fileInput.addEventListener('change', async (e) => {
-    const file = e.target.files[0];
-    // Reset the input early so picking the same file twice still
-    // fires `change`, and so a half-finished send doesn't leave the
-    // picker locked to the prior selection.
+  const sendFiles = async (files) => {
+    for (const file of files) {
+      console.log('[upload] selected', file.name, file.size, file.type);
+      if (file.size > 1024 * 1024 * 1024) {
+        addSystem(`“${file.name}” is too large. The limit is 1 GB.`);
+        continue;
+      }
+      try {
+        await sendFile(file);
+      } catch (err) {
+        console.error('[upload] sendFile threw', err);
+        addSystem(`Couldn’t send “${file.name}”`);
+      }
+    }
+  };
+  els.fileInput.addEventListener('change', (e) => {
+    // Copy, then reset early so picking the same file twice still fires
+    // `change` and a half-finished send doesn't lock the picker.
+    const files = Array.from(e.target.files);
     els.fileInput.value = '';
-    if (!file) {
-      console.warn('[upload] change fired but no file selected');
-      return;
-    }
-    console.log('[upload] selected', file.name, file.size, file.type);
-    if (file.size > 1024 * 1024 * 1024) {
-      addSystem(`File too large: ${file.name} (max 1 GB)`);
-      return toast('Files over 1 GB not supported', true);
-    }
-    try {
-      await sendFile(file);
-    } catch (err) {
-      console.error('[upload] sendFile threw', err);
-      addSystem(`File send failed: ${file.name}`);
-      toast('File send failed — see console', true);
-    }
+    sendFiles(files);
   });
+  els.textInput.addEventListener('paste', (e) => {
+    const files = Array.from(e.clipboardData?.files || []);
+    if (!files.length || els.fileInput.disabled) return;
+    e.preventDefault();
+    sendFiles(files);
+  });
+  // Drop files anywhere on the page. Without preventDefault a missed drop
+  // would navigate away and end the session.
+  let dragDepth = 0;
+  const dragging = (on) => $('chat').classList.toggle('dragging', on && !els.fileInput.disabled);
+  const hasFiles = (e) => Array.from(e.dataTransfer?.types || []).includes('Files');
+  window.addEventListener('dragenter', (e) => { if (hasFiles(e)) { dragDepth++; dragging(true); } });
+  window.addEventListener('dragleave', (e) => { if (hasFiles(e) && --dragDepth <= 0) { dragDepth = 0; dragging(false); } });
+  window.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
+  window.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault(); dragDepth = 0; dragging(false);
+    if (!els.fileInput.disabled) sendFiles(Array.from(e.dataTransfer.files));
+  });
+  $('viewerClose').addEventListener('click', () => $('viewer').close());
 
   /* ── Role buttons ─────────────────────────────────────────── */
   els.roleHost.addEventListener('click',   () => { els.btnReset.click(); setRole('host'); });
   els.roleJoiner.addEventListener('click', () => { els.btnReset.click(); setRole('joiner'); });
 
   /* ── Verify Modal ─────────────────────────────────────────── */
-  els.btnVerifyId.addEventListener('click', () => {
-    els.myFpDisplay.textContent   = formatFp(myIdentity?.fingerprint);
-    els.peerFpDisplay.textContent = peerIdentityFp ? formatFp(peerIdentityFp) : '(no peer connected)';
-    // Show what peer calls themselves (if anything)
-    els.peerSelfNickname.textContent = peerSelfNickname ? `(self-named: ${peerSelfNickname})` : '';
-    // Pre-fill local label with: existing trusted label, or peer's self nickname
-    const existing = peerIdentityFp ? trustedPeers.get(peerIdentityFp) : null;
-    els.peerNicknameInput.value = existing?.nickname || peerSelfNickname || '';
-    els.peerNicknameInput.disabled = !peerIdentityFp;
-    els.btnConfirmVerify.disabled = !peerIdentityFp;
-    els.btnConfirmVerify.style.opacity = peerIdentityFp ? '1' : '0.4';
-    els.verifyOverlay.classList.add('show');
-  });
-  els.btnCloseVerify.addEventListener('click', () => els.verifyOverlay.classList.remove('show'));
+  let verifying = null; // { fp, nick } of whoever the dialog is about
+  const openVerify = (fp, nick) => {
+    if (!fp) return;
+    verifying = { fp, nick };
+    const saved = trustedPeers.get(fp);
+    els.myFpDisplay.textContent = formatFp(myIdentity?.fingerprint);
+    els.peerFpDisplay.textContent = formatFp(fp);
+    els.peerSelfNickname.textContent = nick ? `${nick}’s code` : 'Their code';
+    els.peerNicknameInput.value = saved?.nickname || nick || '';
+    els.verifyOverlay.showModal();
+  };
+  els.peerTrust.addEventListener('click', () => { if (headerVerify) openVerify(headerVerify.fp, headerVerify.nick); });
+  els.btnCloseVerify.addEventListener('click', () => els.verifyOverlay.close());
   els.btnConfirmVerify.addEventListener('click', async () => {
-    if (!peerIdentityFp) return;
-    const label = els.peerNicknameInput.value.trim();
-    await trustPeer(peerIdentityFp, label);
-    els.verifyOverlay.classList.remove('show');
-    updatePeerPillUI();
+    if (!verifying) return;
+    const { fp } = verifying;
+    await trustPeer(fp, els.peerNicknameInput.value.trim());
+    els.verifyOverlay.close();
+    if (meshInAnyRoom()) updateMeshHeaderPill(); else updatePeerPillUI();
+    renderMemberBar();
     renderRecentPeers();
-    const name = peerDisplayName();
-    addSystem(`Peer verified and saved as ${name}`);
-    toast('Peer trusted');
+    addSystem(`You verified ${trustedPeerDisplayName(trustedPeers.get(fp))}`);
   });
 
   /* ── Edit my own nickname ─────────────────────────────────── */
@@ -5331,40 +5118,15 @@
 
   const updateNicknameLockUI = () => {
     const locked = isInActiveRoom();
-    if (els.btnEditNickname) {
-      els.btnEditNickname.disabled = locked;
-      els.btnEditNickname.title = locked
-        ? 'Leave the room to change your nickname'
-        : 'Edit nickname';
-    }
-    if (els.myNickname) {
-      els.myNickname.classList.toggle('locked', locked);
-      els.myNickname.style.cursor = locked ? 'not-allowed' : '';
-    }
+    els.nickInput.disabled = locked; // the name is signed into each connection
   };
-
-  els.btnEditNickname.addEventListener('click', async () => {
-    if (isInActiveRoom()) {
-      toast('Leave the room first to change your nickname', true);
-      return;
-    }
-    const current = myNickname || '';
-    const next = prompt('Set your nickname (visible to peers you connect with):', current);
-    if (next === null) return; // cancelled
-    await saveMyNickname(next);
-    if (next.trim()) toast('Nickname updated');
-  });
-  els.myNickname.addEventListener('click', (e) => {
-    // Clicking the placeholder text also opens edit
-    if (e.target === els.btnEditNickname || els.btnEditNickname.contains(e.target)) return;
-    if (!myNickname) els.btnEditNickname.click();
-  });
+  els.nickInput.addEventListener('change', () => { if (!isInActiveRoom()) saveMyNickname(els.nickInput.value); });
 
   /* ── Identity rotation ────────────────────────────────────── */
   els.btnRotateId.addEventListener('click', rotateIdentity);
 
   /* ── Init ─────────────────────────────────────────────────── */
-  setStatus('disconnected', 'Disconnected');
+  setStatus('disconnected', 'Not connected');
   setStep('step-h1','active'); setStep('step-j1','active');
   setMicState('unknown');
 
@@ -5380,20 +5142,6 @@
       await loadTrustedPeers();
       updateIdentityUI();
       renderRecentPeers();
-      const peerCount = trustedPeers.size;
-      if (peerCount > 0) {
-        const peers = Array.from(trustedPeers.values());
-        const named = peers.filter(p => p.nickname).map(p => p.nickname);
-        if (named.length > 0) {
-          addSystem(`Identity loaded · ${peerCount} trusted peer${peerCount === 1 ? '' : 's'} known (${named.slice(0,3).join(', ')}${named.length > 3 ? '…' : ''})`);
-        } else {
-          addSystem(`Identity loaded · ${peerCount} trusted peer${peerCount === 1 ? '' : 's'} known`);
-        }
-      }
-      // Gentle nudge if no nickname set yet
-      if (!myNickname) {
-        setTimeout(() => toast('Tip: set a nickname so peers can identify you', false), 800);
-      }
       // If a handshake came in via URL hash (#o= / #a=), use that first
       const hashUsed = applyHashHandshake();
       // React to hash changes too (e.g. host pastes the answer URL into
@@ -5403,12 +5151,10 @@
       if (!hashUsed) setTimeout(detectClipboardHandshake, 600);
       // Start background watcher if we have trusted peers — catches peer offers
       // that arrive while the app is open and idle
-      if (trustedPeers.size > 0) {
-        setTimeout(() => startClipboardWatcher('offer'), 2000);
-      }
+      setTimeout(watchClipboardForOffer, 2000);
     } catch (err) {
       console.error('identity init failed', err);
-      toast('Persistent identity unavailable', true);
+      toast('Couldn’t open your identity key', true);
       els.identityFingerprint.textContent = 'Unavailable (private mode?)';
     }
   })();
