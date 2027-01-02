@@ -17,6 +17,15 @@ const PORT = process.env.PORT || 8080;
 const INDEX_PATH = path.join(__dirname, 'index.html');
 const APK_PATH = path.join(__dirname, 'cipher.apk');
 
+// Home screen app files (iPhone "Add to Home Screen"). A fixed list, so a
+// request path never reaches the file system.
+const STATIC = {
+  '/manifest.webmanifest': 'application/manifest+json',
+  '/icons/apple-touch-icon.png': 'image/png',
+  '/icons/icon-192.png': 'image/png',
+  '/icons/icon-512.png': 'image/png',
+};
+
 const server = http.createServer((req, res) => {
   if (req.url === '/healthz') {
     res.writeHead(200, { 'Content-Type': 'text/plain' });
@@ -39,6 +48,19 @@ const server = http.createServer((req, res) => {
         'Content-Disposition': 'attachment; filename="Cipher.apk"',
         'Content-Length': data.length,
         'Cache-Control': 'no-cache',
+      });
+      res.end(data);
+    });
+    return;
+  }
+  if (Object.hasOwn(STATIC, req.url)) {
+    fs.readFile(path.join(__dirname, req.url), (err, data) => {
+      if (err) { res.writeHead(404); res.end('not found'); return; }
+      res.writeHead(200, {
+        'Content-Type': STATIC[req.url],
+        'Content-Length': data.length,
+        'Cache-Control': 'public, max-age=3600',
+        'X-Content-Type-Options': 'nosniff',
       });
       res.end(data);
     });

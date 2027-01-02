@@ -4,18 +4,32 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
 <meta name="theme-color" content="#005844" />
+<meta name="format-detection" content="telephone=no" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-title" content="Cipher" />
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+<link rel="icon" type="image/png" href="/icons/icon-192.png" />
+<link rel="manifest" href="/manifest.webmanifest" />
 <title>Cipher</title>
 <script>
   // Resolve the theme before first paint. data-theme is always concrete
   // ("light" or "dark") so the stylesheet needs only one dark block.
   (() => {
     const mq = matchMedia('(prefers-color-scheme: dark)');
+    // iPadOS reports itself as a Mac, so the touch count settles it.
+    window.cipherIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
     const apply = () => {
       let pref = 'auto';
       try { pref = localStorage.getItem('cipher-theme') || 'auto'; } catch {}
       document.documentElement.dataset.theme =
         pref === 'auto' ? (mq.matches ? 'dark' : 'light') : pref;
       document.documentElement.dataset.themePref = pref;
+      // iOS paints the area behind the clock with this colour.
+      if (window.cipherIOS) {
+        document.querySelector('meta[name="theme-color"]').content =
+          document.documentElement.dataset.theme === 'dark' ? '#0a1411' : '#ffffff';
+      }
     };
     apply();
     mq.addEventListener?.('change', apply);
@@ -115,6 +129,16 @@
   .field:focus { border-color: var(--green); box-shadow: 0 0 0 3px rgba(38,208,124,.25); }
   .field:disabled { opacity: .6; }
   textarea.code { min-height: 92px; margin: 10px 0; font: 13px/1.45 var(--mono); resize: vertical; word-break: break-all; display: block; }
+
+  /* iPhone: the keyboard covers the page instead of resizing it, so the
+     app is fitted to the part that stays visible (see fitKeyboard). */
+  :root[data-kb] .app { position: relative; top: var(--kb-top, 0px); height: var(--kb-h); }
+  :root[data-kb] .composer { padding-bottom: 8px; }
+  .install { display: flex; align-items: center; gap: 12px; padding: 14px; border-radius: 14px; background: var(--soft); }
+  .install .t { flex: 1; font-weight: 500; }
+  .install .note { font-weight: 400; }
+  .install .btn { background: var(--bg); color: var(--accent); flex: none; }
+  .steps { padding-inline-start: 22px; display: grid; gap: 12px; margin-bottom: 18px; }
 
   /* ── Join form ── */
   .join { margin-block: auto 0; padding-top: 12px; }
@@ -421,6 +445,12 @@
       <div class="room-status" id="roomStatus" role="status" style="margin-top:10px"></div>
     </div>
 
+    <!-- iPhone and iPad browsers only; hidden once opened from the home screen -->
+    <div class="install home-only" id="installCard" hidden>
+      <div class="t"><span id="installTitle">Get the iPhone app</span><div class="note" id="installSub">Add Cipher to your home screen. No App Store needed.</div></div>
+      <button type="button" class="btn" id="btnInstall">Show me</button>
+    </div>
+
     <div class="clipboard-banner home-only" id="clipboardBanner">
       <div style="flex:1">You copied a connection code. Use it to connect?</div>
       <button class="btn btn-primary" id="btnUseClipboard">Use it</button>
@@ -595,6 +625,17 @@
   <div class="btn-row"><button class="btn" id="askNo"></button><button class="btn btn-primary" id="askYes"></button></div>
 </dialog>
 
+<dialog id="installDialog" aria-labelledby="installHead">
+  <h2 id="installHead">Add Cipher to your home screen</h2>
+  <ol class="steps">
+    <li>Tap <b>Share</b>. If you don’t see it, tap the three dots next to the address bar first.</li>
+    <li>Scroll down and tap <b>Add to Home Screen</b>.</li>
+    <li>If you see <b>Open as Web App</b>, leave it on. Then tap <b>Add</b>.</li>
+  </ol>
+  <p class="note">The app starts fresh, with its own name, messages and identity key. To join a room, paste its invite link into the passcode box.</p>
+  <div class="btn-row"><button type="button" class="btn btn-primary" id="installDone">Got it</button></div>
+</dialog>
+
 <dialog id="viewer" aria-label="Image">
   <img alt="" />
   <div class="btn-row"><button class="btn" id="viewerClose">Close</button><a class="btn btn-primary" id="viewerSave">Save image</a></div>
@@ -612,6 +653,8 @@
 
   /* ── DOM refs ─────────────────────────────────────────────── */
   const $  = id => document.getElementById(id);
+  const isIOS = window.cipherIOS;
+  const iosApp = isIOS && navigator.standalone === true; // opened from the home screen
   const els = {
     status:        $('status'),
     statusText:    $('statusText'),
@@ -902,7 +945,21 @@
     });
     $('markCode').textContent = norm ? at.map((n, i) => RINGS[i].set[n]).join(' ') : '';
   };
-  els.roomPasscode.addEventListener('input', () => turnDial(els.roomPasscode.value));
+  // Invite links open in the browser, never in a home screen app, so the
+  // passcode box also accepts a whole pasted link.
+  const passcodeFromInvite = (text) => {
+    const m = String(text).match(/^\s*https?:\/\/[^\s#]+#r=(\S+)/);
+    if (!m) return null;
+    try { return decodeURIComponent(m[1]).trim() || null; } catch { return null; }
+  };
+  els.roomPasscode.addEventListener('input', () => {
+    const code = passcodeFromInvite(els.roomPasscode.value);
+    if (code) {
+      els.roomPasscode.value = code;
+      setRoomStatus('Invite opened. Check your name, then join.', 'active');
+    }
+    turnDial(els.roomPasscode.value);
+  });
 
   // Three words to recognise it by, eight random characters to make it
   // strong (~58 bits). The relay sees a hash of the passcode, so a short
@@ -1683,7 +1740,7 @@
   // Re-acquire wake lock when tab returns to foreground
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
-      if (dc && dc.readyState === 'open') acquireWakeLock();
+      if ((dc && dc.readyState === 'open') || (isIOS && inCall)) acquireWakeLock();
       // Also attempt ICE restart if connection looks stale
       if (pc && (pc.connectionState === 'disconnected' || pc.iceConnectionState === 'disconnected')) {
         attemptIceRestart();
@@ -2233,6 +2290,17 @@
     for (const u of liveObjectUrls) { try { URL.revokeObjectURL(u); } catch {} }
     liveObjectUrls.clear();
   };
+  // In a home screen app, iOS opens a download as a full-screen preview
+  // instead of saving it. The share sheet offers Save Image and Save to Files.
+  const saveViaShareSheet = (ev, blob, name) => {
+    if (!iosApp || !navigator.canShare) return;
+    const file = new File([blob], name, { type: blob.type || 'application/octet-stream' });
+    if (!navigator.canShare({ files: [file] })) return; // plain download
+    ev.preventDefault();
+    navigator.share({ files: [file] }).catch(err => {
+      if (err.name !== 'AbortError') toast(`Couldn’t save “${name}”`, true);
+    });
+  };
   const finishFileMessage = (msgEl, blob, name) => {
     const card = msgEl.querySelector('.file-card');
     msgEl.querySelector('.file-progress')?.remove();
@@ -2245,6 +2313,7 @@
     a.href = url; a.download = name; a.className = 'file-download';
     a.title = 'Save'; a.setAttribute('aria-label', `Save ${name}`);
     a.innerHTML = '<svg class="i" aria-hidden="true"><use href="#i-down"/></svg>';
+    a.addEventListener('click', ev => saveViaShareSheet(ev, blob, name));
     card.appendChild(a);
     // Inline previews for raster images only (no SVG or other documents).
     if (/^image\/(png|jpeg|gif|webp|avif)$/.test(blob.type) && blob.size < 30 * 1024 * 1024) {
@@ -2260,6 +2329,7 @@
         const v = $('viewer');
         v.querySelector('img').src = url; v.querySelector('img').alt = name;
         $('viewerSave').href = url; $('viewerSave').download = name;
+        $('viewerSave').onclick = ev => saveViaShareSheet(ev, blob, name);
         v.showModal();
       });
       card.before(btn);
@@ -3689,6 +3759,11 @@
     updateCallUI();
     renderMemberBar();
     startLevelMeter();
+    if (isIOS) {
+      // If the phone locks or the app is left, iOS cuts the microphone.
+      acquireWakeLock();
+      addSystem('Keep Cipher open while you talk. Your iPhone can cut the microphone if you leave the app or lock the screen.');
+    }
   };
   const meshCallExit = () => {
     if (!inCall) return;
@@ -3699,6 +3774,7 @@
     meshBroadcastString(JSON.stringify({ k: 'call-end' }));
     stopLevelMeter();
     addCallEvent('You left the call', true);
+    if (isIOS) releaseWakeLock();
     updateCallUI();
     renderMemberBar();
   };
@@ -4516,9 +4592,9 @@
   // online again or when the tab regains focus — on mobile the
   // browser routinely suspends the websocket while backgrounded,
   // and we don't want users waiting out the backoff for nothing.
-  const refreshRoomReconnect = () => {
+  const refreshRoomReconnect = (stale = false) => {
     if (!roomDesired) return;
-    if (roomWS && roomWS.readyState === 1) return;
+    if (roomWS && roomWS.readyState === 1 && stale !== true) return;
     if (roomReconnectTimer) {
       clearTimeout(roomReconnectTimer);
       roomReconnectTimer = null;
@@ -4527,8 +4603,14 @@
     scheduleRoomReconnect();
   };
   window.addEventListener('online', refreshRoomReconnect);
+  // iOS freezes the page soon after it is hidden. On return the socket can
+  // still claim to be open although the relay dropped it long ago, so after
+  // a real absence rejoin anyway. Healthy peer links survive a rejoin.
+  let hiddenAt = 0;
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') refreshRoomReconnect();
+    if (document.visibilityState !== 'visible') { hiddenAt = Date.now(); return; }
+    const away = hiddenAt ? Date.now() - hiddenAt : 0;
+    refreshRoomReconnect(isIOS && away > 20000 && !(inCall && meshConnectedCount() > 0));
   });
 
   const roomJoin = async (passcode) => {
@@ -4915,6 +4997,12 @@
       els.roomPasscode.value = code;
       turnDial(code);
       setRoomStatus('Invite opened. Check your name, then join.', 'active');
+      if (isIOS && !iosApp) {
+        $('installTitle').textContent = 'Already have the iPhone app?';
+        $('installSub').textContent = 'Copy this passcode, then paste it there.';
+        $('btnInstall').textContent = 'Copy';
+        $('btnInstall').onclick = () => copy(code, 'Passcode');
+      }
       (els.nickInput.value ? els.btnJoinRoom : els.nickInput).focus();
       return true;
     }
@@ -5124,6 +5212,32 @@
 
   /* ── Identity rotation ────────────────────────────────────── */
   els.btnRotateId.addEventListener('click', rotateIdentity);
+
+  /* ── iPhone and iPad ──────────────────────────────────────── */
+  $('installCard').hidden = !isIOS || iosApp;
+  $('btnInstall').onclick = () => $('installDialog').showModal();
+  $('installDone').addEventListener('click', () => $('installDialog').close());
+  if (iosApp) navigator.storage?.persist?.().catch(() => {}); // keep history and the identity key
+
+  if (isIOS && window.visualViewport) {
+    const vv = window.visualViewport, root = document.documentElement;
+    const fitKeyboard = () => {
+      const field = document.activeElement;
+      const open = !!field?.matches('input, textarea') && vv.scale < 1.05 &&
+        root.clientHeight - vv.height > 120;
+      if (!open) { delete root.dataset.kb; return; }
+      const opening = !('kb' in root.dataset);
+      root.style.setProperty('--kb-h', `${vv.height}px`);
+      root.style.setProperty('--kb-top', `${vv.offsetTop}px`);
+      // Last: reading vv.height lays the page out, and without a height set
+      // the message list would grow to full length and lose its place.
+      root.dataset.kb = '';
+      if (opening && !field.closest('dialog')) field.scrollIntoView({ block: 'nearest' });
+    };
+    vv.addEventListener('resize', fitKeyboard);
+    vv.addEventListener('scroll', fitKeyboard);
+    document.addEventListener('focusout', () => setTimeout(fitKeyboard, 50));
+  }
 
   /* ── Init ─────────────────────────────────────────────────── */
   setStatus('disconnected', 'Not connected');
