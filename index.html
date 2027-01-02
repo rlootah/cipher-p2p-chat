@@ -5227,9 +5227,11 @@
         root.clientHeight - vv.height > 120;
       if (!open) { delete root.dataset.kb; return; }
       const opening = !('kb' in root.dataset);
-      root.dataset.kb = '';
       root.style.setProperty('--kb-h', `${vv.height}px`);
       root.style.setProperty('--kb-top', `${vv.offsetTop}px`);
+      // Last: reading vv.height lays the page out, and without a height set
+      // the message list would grow to full length and lose its place.
+      root.dataset.kb = '';
       if (opening && !field.closest('dialog')) field.scrollIntoView({ block: 'nearest' });
     };
     vv.addEventListener('resize', fitKeyboard);
