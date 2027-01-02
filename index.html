@@ -137,7 +137,9 @@
   .install { display: flex; align-items: center; gap: 12px; padding: 14px; border-radius: 14px; background: var(--soft); }
   .install .t { flex: 1; font-weight: 500; }
   .install .note { font-weight: 400; }
-  .install .btn { background: var(--bg); color: var(--accent); flex: none; }
+  .install .btn:not(.btn-primary) { background: var(--bg); color: var(--accent); flex: none; }
+  .alert-ask { flex-wrap: wrap; margin: 10px var(--pad) 0; flex: none; }
+  .alert-ask .t { flex: 1 1 200px; }
   .steps { padding-inline-start: 22px; display: grid; gap: 12px; margin-bottom: 18px; }
 
   /* ── Join form ── */
@@ -483,6 +485,12 @@
         <button class="btn" id="btnGrantMic">Allow</button>
       </div>
 
+      <div class="mic-card room-only" id="alertCard" style="padding:14px 0" hidden>
+        <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.700 21a2 2 0 0 1-3.400 0"/></svg>
+        <div class="t"><div class="mic-title">Alerts</div><div class="note" id="alertSub"></div></div>
+        <button type="button" class="btn" id="btnAlerts"></button>
+      </div>
+
       <details id="identityCard">
         <summary>Your identity key</summary>
         <div class="in">
@@ -567,6 +575,11 @@
     </header>
 
     <div class="stream">
+      <!-- Installed iPhone app only -->
+      <div class="install alert-ask" id="alertAsk" hidden>
+        <div class="t">Get alerts when Cipher is closed?<div class="note">For new messages and calls in this room.</div></div>
+        <div class="btn-row"><button type="button" class="btn" id="btnAlertsLater">Not now</button><button type="button" class="btn btn-primary" id="btnAlertsOn">Turn on</button></div>
+      </div>
       <div class="messages" id="messages" role="log" aria-live="polite" tabindex="0" aria-label="Messages"></div>
       <div class="wait" id="waitCard">
         <h2>You’re the only one here</h2>
@@ -2436,6 +2449,7 @@
       return;
     }
     const msgEl = addFileMessage('outgoing', file.name, file.size, id);
+    pushAlert(`Sent a file: ${file.name}`).catch(e => console.warn('alert failed', e));
     let offset = 0, chunkIdx = 0;
     try {
       while (offset < file.size) {
@@ -2697,7 +2711,7 @@
     syncCallClock();
     const dcOpen = dc && dc.readyState === 'open';
     const meshOpen = meshConnectedCount() > 0;
-    if (!dcOpen && !meshOpen) {
+    if (!dcOpen && !meshOpen && !inCall && !(roomIdHex && pushAway().length)) {
       els.callPill.style.display = 'none';
       syncNativeCallAudio(false);
       updateSpeakerBtn();
@@ -2707,7 +2721,7 @@
 
     if (inCall) {
       els.callPill.classList.add('active');
-      els.callLabel.textContent = isMuted ? 'Muted' : 'In call';
+      els.callLabel.textContent = isMuted ? 'Muted' : pushRinging() ? 'Ringing…' : 'In call';
       // Swap call → end
       els.btnCall.classList.remove('start');
       els.btnCall.classList.add('end');
@@ -2896,7 +2910,7 @@
   els.btnCall.addEventListener('click', async () => {
     const hangingUp = inCall || els.callLabel.textContent === 'Calling…';
     if (!hangingUp && !(await ensureMic())) return;
-    if (meshInAnyRoom()) {
+    if (meshInAnyRoom() || roomIdHex) { // alone in a room, a call can still ring iPhones
       if (inCall) meshCallExit();
       else meshCallEnter();
     } else {
@@ -3354,6 +3368,9 @@
     if (typeof env.sfp !== 'string' || typeof env.seq !== 'number') return false;
     if (typeof env.sig !== 'string' || !env.pk) return false;
     if (env.gid !== env.sfp + ':' + env.seq) return false;
+    return verifySigned(env);
+  };
+  const verifySigned = async (env) => {
     let pubKey = gossipPubKeys.get(env.sfp);
     if (!pubKey) {
       try {
@@ -3376,6 +3393,196 @@
       );
     } catch { return false; }
   };
+
+  /* ════════════════════════════════════════════════════════════════════
+     ALERTS for the installed iPhone app. iOS freezes the app when it is
+     not on screen, so Apple's push service has to deliver the news.
+
+     Each iPhone shares a signed note with its room:
+        { k:'push', room, sfp, ts, away, sub, pk, sig }
+     `sub` is its push address (null = alerts off). Notes spread like chat
+     messages and are kept by every member. Whoever writes a message or
+     starts a call encrypts an alert for each iPhone that is away, and the
+     relay passes it on unread. An open app renews its note every minute,
+     so one that vanished without saying so counts as away too. ═══════ */
+  const PUSH_RENEW_MS = 60000, PUSH_STALE_MS = 150000;
+  const pushAble = iosApp && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const pushReg = pushAble ? navigator.serviceWorker.register('/sw.js').catch(e => { console.warn('sw failed', e); return null; }) : null;
+  const store = { // localStorage can throw in private mode
+    get: k => { try { return localStorage.getItem(k); } catch { return null; } },
+    set: (k, v) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch {} },
+  };
+  let pushServerKey = null;       // from the relay
+  let pushSub = null;             // this iPhone's own address
+  let pushNotes = new Map();      // sfp -> { note, seen }
+  let pushCid = null;             // the room pushNotes belongs to
+  const pushWanted = () => pushAble && Notification.permission === 'granted' && store.get('cipher-alerts') !== 'off';
+
+  const pushSaveNotes = () => {
+    if (pushCid) idbSet(STORE_GOSSIP, 'push:' + pushCid, [...pushNotes.values()]).catch(() => {});
+  };
+  const pushLoadNotes = async (cid) => {
+    if (pushCid === cid) return;
+    pushCid = cid; pushNotes = new Map();
+    const saved = await idbGet(STORE_GOSSIP, 'push:' + cid).catch(() => null);
+    if (pushCid !== cid || !Array.isArray(saved)) return;
+    for (const r of saved) if (!pushNotes.has(r.note.sfp)) pushNotes.set(r.note.sfp, r);
+    updateCallUI();
+  };
+  const pushKeep = (note, seen) => {
+    // One address belongs to one person; a replaced identity key must not
+    // leave a second note behind, or every alert would arrive twice.
+    for (const [sfp, r] of pushNotes) {
+      if (sfp !== note.sfp && note.sub && r.note.sub?.endpoint === note.sub.endpoint) pushNotes.delete(sfp);
+    }
+    pushNotes.set(note.sfp, { note, seen });
+    pushSaveNotes();
+    updateCallUI();
+  };
+  const pushShare = async () => {
+    if (!pushAble || !myIdentity || !roomIdHex || !roomDesired) return;
+    const mine = pushNotes.get(myIdentity.fingerprint);
+    if (!pushSub && !mine?.note.sub) return; // alerts were never on here
+    const note = {
+      k: 'push', room: roomIdHex, sfp: myIdentity.fingerprint,
+      ts: Math.max(Date.now(), (mine?.note.ts || 0) + 1),
+      away: document.visibilityState !== 'visible', sub: pushSub, pk: myIdentity.publicJwk,
+    };
+    note.sig = b64uEncode(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' },
+      myIdentity.keyPair.privateKey, gossipCanonical(note)));
+    if (note.room !== roomIdHex) return;
+    pushKeep(note, Date.now());
+    meshBroadcastString(JSON.stringify(note));
+  };
+  const pushOnNote = async (note, age, fromPeerId) => {
+    if (!note || note.room !== roomIdHex || typeof note.sfp !== 'string' || !Number.isFinite(note.ts)) return;
+    if (typeof note.sig !== 'string' || !note.pk || !gossipPubKeys) return;
+    const newer = () => !(pushNotes.get(note.sfp)?.note.ts >= note.ts);
+    if (pushNotes.size >= 200 && !pushNotes.has(note.sfp)) return;
+    if (!newer() || !(await verifySigned(note)) || note.room !== roomIdHex || !newer()) return;
+    pushKeep(note, Date.now() - Math.max(0, Number(age) || 0));
+    if (!age) gossipForward(note, fromPeerId);
+  };
+  const pushSendNotes = (channel) => {
+    const now = Date.now();
+    for (const { note, seen } of pushNotes.values()) {
+      try { channel.send(JSON.stringify({ k: 'push-note', note, age: Math.max(1, now - seen) })); } catch {}
+    }
+  };
+
+  // RFC 8291: only the receiving iPhone can open the result.
+  const pushEncrypt = async (sub, text) => {
+    const enc = new TextEncoder();
+    const join = (...parts) => new Uint8Array(parts.flatMap(p => [...new Uint8Array(p.buffer || p)]));
+    const theirs = new Uint8Array(b64uDecode(sub.p256dh)), auth = new Uint8Array(b64uDecode(sub.auth));
+    const ec = { name: 'ECDH', namedCurve: 'P-256' };
+    const pair = await crypto.subtle.generateKey(ec, true, ['deriveBits']);
+    const ours = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey));
+    const secret = await crypto.subtle.deriveBits(
+      { name: 'ECDH', public: await crypto.subtle.importKey('raw', theirs, ec, false, []) }, pair.privateKey, 256);
+    const hkdf = async (ikm, salt, info, bytes) => crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info },
+      await crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveBits']), bytes * 8);
+    const ikm = await hkdf(secret, auth, join(enc.encode('WebPush: info\0'), theirs, ours), 32);
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const key = await crypto.subtle.importKey('raw',
+      await hkdf(ikm, salt, enc.encode('Content-Encoding: aes128gcm\0'), 16), 'AES-GCM', false, ['encrypt']);
+    const iv = await hkdf(ikm, salt, enc.encode('Content-Encoding: nonce\0'), 12);
+    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, join(enc.encode(text), new Uint8Array([2])));
+    return b64enc(join(salt, new Uint8Array([0, 0, 16, 0, 65]), ours, ct)); // record size 4096, key length 65
+  };
+  // iPhones in this room that are not showing Cipher right now.
+  const pushAway = () => [...pushNotes.values()].filter(({ note, seen }) =>
+    note.sub && note.sfp !== myIdentity?.fingerprint && (note.away || Date.now() - seen > PUSH_STALE_MS));
+  // A closed iPhone needs time to be picked up, reopened and reconnected, so
+  // a call to one stays up for two minutes even with nobody else on it.
+  const PUSH_RING_MS = 120000;
+  let pushRingUntil = 0;
+  const pushRinging = () => Date.now() < pushRingUntil;
+  const pushRing = () => {
+    if (!pushAway().length) return;
+    const until = pushRingUntil = Date.now() + PUSH_RING_MS;
+    pushAlert('Started a voice call. Tap to join.', { ttl: PUSH_RING_MS / 1000, tag: 'call' })
+      .catch(e => console.warn('alert failed', e));
+    setTimeout(() => {
+      if (pushRingUntil !== until) return; // answered, ended, or a newer call
+      pushRingUntil = 0;
+      if (inCall && ![...meshPeers.values()].some(e => e.inCall)) { addSystem('Nobody answered'); meshCallExit(); }
+      else updateCallUI();
+    }, PUSH_RING_MS + 50);
+  };
+  const pushAlert = async (body, { ttl = 3 * 86400, tag } = {}) => {
+    const list = [];
+    const text = JSON.stringify({ title: myNickname || 'Someone in your room', body: [...body].slice(0, 240).join(''), tag });
+    for (const { note } of pushAway()) {
+      try { list.push({ endpoint: note.sub.endpoint, body: await pushEncrypt(note.sub, text) }); }
+      catch (e) { console.warn('alert not sent', e); }
+    }
+    if (list.length && roomWS?.readyState === 1) roomWS.send(JSON.stringify({ type: 'push', ttl, list }));
+  };
+  const pushDropGone = (endpoints) => {
+    for (const [sfp, r] of pushNotes) if (endpoints.includes(r.note.sub?.endpoint)) pushNotes.delete(sfp);
+    pushSaveNotes();
+  };
+
+  const pushPaint = () => {
+    const usable = pushAble && !!pushServerKey;
+    const on = pushWanted() && !!pushSub, blocked = pushAble && Notification.permission === 'denied';
+    $('alertCard').hidden = !usable;
+    $('alertAsk').hidden = !usable || on || blocked || !!store.get('cipher-alerts');
+    $('btnAlerts').hidden = blocked;
+    $('btnAlerts').textContent = on ? 'Turn off' : 'Turn on';
+    $('alertSub').textContent = blocked ? 'Blocked. Allow them in Settings, Notifications, Cipher.'
+      : on ? 'On for this room until you leave it.' : 'Off. You won’t hear about messages or calls while Cipher is closed.';
+  };
+  // Bring this iPhone's push address in line with what the person chose.
+  let pushSyncing = Promise.resolve();
+  const pushSync = () => (pushSyncing = pushSyncing.then(pushSyncNow).catch(e => console.warn('push sync failed', e)));
+  const pushSyncNow = async () => {
+    const reg = await pushReg;
+    if (!reg || !pushServerKey) return pushPaint();
+    try {
+      let sub = await reg.pushManager.getSubscription();
+      const old = sub?.options?.applicationServerKey;
+      if (sub && (!pushWanted() || !roomDesired || (old && b64uEncode(old) !== pushServerKey))) { await sub.unsubscribe(); sub = null; }
+      if (!sub && pushWanted() && roomDesired) {
+        sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: new Uint8Array(b64uDecode(pushServerKey)) });
+      }
+      const j = sub?.toJSON();
+      pushSub = j ? { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth } : null;
+    } catch (e) {
+      console.warn('push setup failed', e);
+      pushSub = null;
+    }
+    // iOS may shut the app down completely. Remember the room so that
+    // tapping an alert leads back into it, not to the join form.
+    store.set('cipher-alert-room', pushSub && roomDesired ? roomDesired : null);
+    pushPaint();
+    await pushShare();
+  };
+  const pushTurnOn = async () => {
+    const answer = await Notification.requestPermission(); // must run straight from the tap
+    store.set('cipher-alerts', answer === 'default' ? null : 'on');
+    await pushSync();
+    if (pushSub) toast('Alerts are on');
+    else if (answer === 'granted') { store.set('cipher-alerts', 'off'); pushPaint(); toast('Couldn’t turn on alerts, try again', true); }
+  };
+  const pushTurnOff = async () => { store.set('cipher-alerts', 'off'); await pushSync(); toast('Alerts are off'); };
+  const pushSeen = async () => {
+    try { navigator.clearAppBadge?.().catch(() => {}); } catch {}
+    const reg = await pushReg;
+    for (const n of await reg?.getNotifications() || []) n.close();
+  };
+  if (pushAble) {
+    $('btnAlertsOn').addEventListener('click', pushTurnOn);
+    $('btnAlertsLater').addEventListener('click', () => { store.set('cipher-alerts', 'off'); pushPaint(); });
+    $('btnAlerts').addEventListener('click', () => (pushWanted() && pushSub ? pushTurnOff() : pushTurnOn()));
+    document.addEventListener('visibilitychange', () => {
+      pushShare().catch(e => console.warn('push note failed', e));
+      if (document.visibilityState === 'visible') pushSeen().catch(() => {});
+    });
+    setInterval(() => { if (document.visibilityState === 'visible' && pushSub) pushShare().catch(() => {}); }, PUSH_RENEW_MS);
+    pushSeen().catch(() => {});
+  }
 
   // Forward a verified envelope to every connected peer EXCEPT the one
   // it came from (skipPeerId). Cycles die via the dedup set.
@@ -3713,11 +3920,11 @@
     if (meshConnectedCount() === 0 && !dc) {
       disableComposer();
       // If we were in a mesh call and everyone left, drop out of call state.
-      if (inCall && !dc) meshCallExit();
+      if (inCall && !dc && !pushRinging()) meshCallExit();
     }
     // Even if other peers remain, if none of them are still on call we
     // should auto-exit so we don't invite new joiners into a dead call.
-    if (inCall && !dc) {
+    if (inCall && !dc && !pushRinging()) {
       let anyOnCall = false;
       for (const [, e] of meshPeers) if (e.inCall) { anyOnCall = true; break; }
       if (!anyOnCall) meshCallExit();
@@ -3752,6 +3959,7 @@
     if (sendInvite) {
       meshBroadcastString(JSON.stringify({ k: 'call-invite' }));
       addCallEvent('You started a call');
+      pushRing();
     } else {
       meshBroadcastString(JSON.stringify({ k: 'call-accept' }));
       addCallEvent('You joined the call');
@@ -3768,6 +3976,7 @@
   const meshCallExit = () => {
     if (!inCall) return;
     inCall = false;
+    pushRingUntil = 0;
     isMuted = false;
     if (micStream) micStream.getAudioTracks().forEach(t => t.enabled = false);
     meshSetReceivingAudio(false);
@@ -3813,6 +4022,8 @@
   };
   const meshOnCallAccept = (entry) => {
     entry.inCall = true;
+    pushRingUntil = 0;
+    updateCallUI();
     addCallEvent(`${meshPeerDisplayName(entry)} joined the call`);
     renderMemberBar();
   };
@@ -3982,6 +4193,7 @@
       // Kick off chat sync: exchange have-vectors so each side can pull
       // anything the other has missed (history, offline messages, etc.).
       gossipSendHave(entry).catch(e => console.warn('gossip have failed', e));
+      pushSendNotes(channel);
       // If we're already on call, invite the newcomer so they get the prompt.
       if (inCall) {
         try { channel.send(JSON.stringify({ k: 'call-invite' })); } catch {}
@@ -4478,6 +4690,8 @@
         case 'call-decline': meshOnCallDecline(entry); break;
         case 'call-end':     meshOnCallEnd(entry); break;
         case 'typing':       showTyping(displayName); break;
+        case 'push':         pushOnNote(msg, 0, entry.peerId); break;
+        case 'push-note':    pushOnNote(msg.note, msg.age || 1, entry.peerId); break;
         case 'ping':
           break;
       }
@@ -4566,6 +4780,9 @@
     setStatus('disconnected', 'Not connected');
     setStage('home');
     updateNicknameLockUI();
+    // Gives up this iPhone's push address, which stops alerts from the room
+    // even if nobody there is connected to hear about it.
+    if (pushAble) pushSync();
   };
 
   const scheduleRoomReconnect = () => {
@@ -4657,6 +4874,7 @@
     // loadAndRenderHistory already handles the "switching rooms" case
     // — a different cid will trigger a fresh render automatically.
     await gossipLoadSeq(cid);
+    await pushLoadNotes(cid);
     // Pre-populate the dedup set from local history so we don't re-process
     // messages we already have when sync handshake replies arrive.
     try {
@@ -4736,6 +4954,8 @@
 
         if (msg.type === 'joined') {
           myRoomPeerId = msg.peerId;
+          pushServerKey = typeof msg.pushKey === 'string' ? msg.pushKey : null;
+          if (pushAble) pushSync();
           const existing = Array.isArray(msg.peers) ? msg.peers : [];
           roomRoster = new Set(existing);
           if (existing.length === 0 && meshConnectedCount() === 0) {
@@ -4802,6 +5022,8 @@
             // Transient: the heartbeat and mesh repair will retry.
             console.warn('signal handling failed (will retry)', e);
           }
+        } else if (msg.type === 'push-gone') {
+          if (Array.isArray(msg.endpoints)) pushDropGone(msg.endpoints);
         } else if (msg.type === 'error') {
           const why = { 'room full': 'That room is full', 'server at capacity': 'The server is full right now, try again soon',
             'invalid room id': 'That passcode can’t be used' }[msg.error];
@@ -5102,6 +5324,7 @@
         gid: env.gid, sfp: env.sfp, seq: env.seq, ts: env.ts, env: payload,
       });
       if (n === 0) row.classList.add('queued');
+      pushAlert(text).catch(e => console.warn('alert failed', e));
     } else {
       if (!dc || dc.readyState !== 'open') { giveBack(); return; }
       dc.send(JSON.stringify({ k: 'txt', b: text }));
@@ -5261,6 +5484,11 @@
       // React to hash changes too (e.g. host pastes the answer URL into
       // the address bar of the same tab, or clicks a same-origin link)
       window.addEventListener('hashchange', applyHashHandshake);
+      const room = pushWanted() && store.get('cipher-alert-room');
+      if (room && !hashUsed) {
+        els.roomPasscode.value = room;
+        $('joinForm').requestSubmit();
+      }
       // Detect handshake code already on clipboard (best-effort, silent on failure)
       if (!hashUsed) setTimeout(detectClipboardHandshake, 600);
       // Start background watcher if we have trusted peers — catches peer offers
