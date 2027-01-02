@@ -12,6 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
+const push = require('./push');
 
 const PORT = process.env.PORT || 8080;
 const INDEX_PATH = path.join(__dirname, 'index.html');
@@ -20,6 +21,7 @@ const APK_PATH = path.join(__dirname, 'cipher.apk');
 // Home screen app files (iPhone "Add to Home Screen"). A fixed list, so a
 // request path never reaches the file system.
 const STATIC = {
+  '/sw.js': 'text/javascript; charset=utf-8',
   '/manifest.webmanifest': 'application/manifest+json',
   '/icons/apple-touch-icon.png': 'image/png',
   '/icons/icon-192.png': 'image/png',
@@ -122,6 +124,7 @@ const MAX_CONNECTIONS_PER_IP = 50;
 const MAX_ROOMS = 2000;
 const MSG_RATE_WINDOW_MS = 10000;
 const MSG_RATE_MAX = 300;           // messages per window per socket
+const PUSH_PER_MINUTE = 240;        // alerts per socket
 // Optional origin allowlist (comma-separated). Unset = allow any, which
 // keeps self-hosting simple; set it in production to block cross-site
 // WebSocket connections from arbitrary pages.
@@ -236,7 +239,7 @@ wss.on('connection', (ws, req) => {
       }
       ws.room = msg.room;
       const existing = Array.from(members.keys());
-      send(ws, { type: 'joined', peerId: ws.peerId, peers: existing });
+      send(ws, { type: 'joined', peerId: ws.peerId, peers: existing, pushKey: push.publicKey });
       broadcast(msg.room, { type: 'peer-joined', peerId: ws.peerId }, ws.peerId);
       members.set(ws.peerId, ws);
       return;
@@ -251,6 +254,18 @@ wss.on('connection', (ws, req) => {
       const target = members.get(msg.to);
       if (!target) return;
       send(target, { type: 'signal', from: ws.peerId, payload: msg.payload });
+      return;
+    }
+
+    // Encrypted alerts for iPhones in the room that are not open right now.
+    if (msg.type === 'push') {
+      if (!ws.room || !Array.isArray(msg.list)) return;
+      if (now - (ws.pushWindowStart || 0) > 60000) { ws.pushWindowStart = now; ws.pushCount = 0; }
+      ws.pushCount += msg.list.length;
+      if (ws.pushCount > PUSH_PER_MINUTE) return;
+      push.sendAlerts(msg.list, msg.ttl).then((gone) => {
+        if (gone.length) send(ws, { type: 'push-gone', endpoints: gone });
+      });
       return;
     }
 
